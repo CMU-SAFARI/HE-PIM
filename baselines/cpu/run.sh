@@ -1,5 +1,5 @@
 #!/bin/bash
-# CPU baselines on one core, with memory on the NUMA node of that core. Usage: run.sh [latency|counters|throughput|lola|conv]...
+# CPU baselines on one core, with memory on the NUMA node of that core. Usage: run.sh [latency|counters|throughput|lola|conv|conv_hoist]...
 #   OUT  output directory (default: out/cpu)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -33,7 +33,11 @@ lola() { for r in 1 2 3; do one "$BIN/cpu_lola" 1 > "$OUT/lola_r$r.csv"; done; }
 conv() {        # validation of the composed Conv at larger images (about 120 GB and 245 GB of memory)
     for I in 64 128; do for r in 1 2 3; do one "$BIN/cpu_paper" convimg 30 $I > "$OUT/conv_validation/convimg_30_${I}_r$r.csv"; done; done
 }
+conv_hoist() {  # Conv with hoisted rotations, the algorithm of the PIM backend (same memory as conv)
+    for L in 25 26 27 28 29 30; do ONLY=conv32_hoist one "$BIN/cpu_paper" kernels $L > "$OUT/conv32_hoist_$L.csv"; done
+    for I in 64 128; do for r in 1 2 3; do one "$BIN/cpu_paper" convimg 30 $I hoist > "$OUT/conv_validation/convimg_30_${I}_hoist_r$r.csv"; done; done
+}
 [ $# -gt 0 ] || set -- latency lola
 for step in "$@"; do
-    case $step in latency|counters|throughput|lola|conv) echo "== $step"; $step ;; *) echo "unknown step: $step" >&2; exit 1 ;; esac
+    case $step in latency|counters|throughput|lola|conv|conv_hoist) echo "== $step"; $step ;; *) echo "unknown step: $step" >&2; exit 1 ;; esac
 done

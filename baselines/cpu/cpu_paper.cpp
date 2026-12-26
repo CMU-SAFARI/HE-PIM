@@ -4,7 +4,13 @@
    (the PIM driver), so the rows here are the same computation as its "seal"
    rows: N = 2^16, the chain {60, 59 x (limbs - 2), 60}, scale 2^50.
 
-     conv32   BSGS Conv on a 32x32 input (5x5 kernel, 896 Toeplitz diagonals)
+     conv32   BSGS Conv on a 32x32 input (5x5 kernel, 896 Toeplitz diagonals),
+              with a complete key switching for every rotation
+     conv32_hoist  the same Conv with the algorithm of the PIM backend: one ModUp
+              for all baby steps, fused inner sums, and one ModDown for all giant
+              steps (hoisted_conv.h). Two more kinds of rows follow it:
+                step,conv32_hoist,<part>,limbs,ms   parts of the last run
+                check,conv32_hoist,limbs,<max abs error of the decrypted output>
      bconv    one ModUp of c1: INTT (L limbs), BConv Q -> P (|P| = L), NTT
      evalmod  degree-4 product tree with relinearization and rescale
      prim_*   rotate, pmul, hadd, cmul, relin, rescale, hmult (cmul+relin+rescale),
@@ -19,7 +25,8 @@
           cpu_paper kernels <limbs>          one row per workload (warm-up, then
                                              the median of REPS runs, default 3;
                                              ONLY=<workload> runs one of them)
-          cpu_paper convimg <limbs> <img>    Conv on an img x img input
+          cpu_paper convimg <limbs> <img> [hoist]
+                                             Conv on an img x img input
           cpu_paper thru <limbs> <op> <threads> <iters>
                                              throughput of <op> with <threads>
                                              independent ciphertexts, one per
@@ -29,6 +36,7 @@
 #include "seal/util/galois.h"
 #include "seal/util/ntt.h"
 #include "seal/util/rns.h"
+#include "hoisted_conv.h"
 #include <omp.h>
 #include <algorithm>
 #include <chrono>
@@ -64,6 +72,7 @@ struct Env
     vector<Modulus> Q, P;
     Ciphertext ct;
     vector<Plaintext> pts;
+    vector<double> v; /* the slots of ct */
     double scale = pow(2.0, 50);
     int T = 896, t1 = 30, t2 = 30;
 
@@ -110,7 +119,7 @@ struct Env
         ev.reset(new Evaluator(*ctx));
         enc.reset(new CKKSEncoder(*ctx));
         Encryptor e(*ctx, pk);
-        vector<double> v(enc->slot_count());
+        v.resize(enc->slot_count());
         for (size_t i = 0; i < v.size(); i++)
             v[i] = 0.001 * (double)(i % 997);
         Plaintext p;
@@ -152,6 +161,49 @@ static void conv(Env &E, Ciphertext &out)
         giants.push_back(std::move(inner));
     }
     E.ev->add_many(giants, out);
+}
+
+static vector<int> bsgs_steps(const Env &E)
+{
+    vector<int> s;
+    for (int i = 1; i < E.t1; i++)
+        s.push_back(i);
+    for (int j = 1; j < E.t2; j++)
+        s.push_back(j * E.t1);
+    return s;
+}
+
+/* the diagonals d = j t1 + i of conv() */
+static vector<const Plaintext *> diagonals(const Env &E)
+{
+    vector<const Plaintext *> d(E.T);
+    for (int k = 0; k < E.T; k++)
+        d[k] = &E.pts[k % E.pts.size()];
+    return d;
+}
+
+static void report_hoist(Env &E, const char *w, const hoisted::Steps &s, const Ciphertext &out)
+{
+    const pair<const char *, double> part[] = {
+        { "modup", s.modup }, { "baby", s.baby }, { "inner", s.inner }, { "giant", s.giant }, { "moddown", s.moddown }
+    };
+    for (auto &p : part)
+        printf("step,%s,%s,%zu,%.3f\n", w, p.first, E.limbs, p.second);
+    /* slot s of Conv is the sum over the T diagonals d of w_d * v[s + d] */
+    Plaintext p;
+    vector<double> got;
+    Decryptor(*E.ctx, E.kg->secret_key()).decrypt(out, p);
+    E.enc->decode(p, got);
+    double err = 0;
+    for (size_t k = 0; k < got.size(); k++)
+    {
+        double e = 0;
+        for (int d = 0; d < E.T; d++)
+            e += 0.01 * (d % E.t1 + 1) * E.v[(k + d) % got.size()];
+        err = max(err, fabs(got[k] - e));
+    }
+    printf("check,%s,%zu,%.3e\n", w, E.limbs, err);
+    fflush(stdout);
 }
 
 static void bconv_sub(Env &E, vector<uint64_t> &y)
@@ -346,7 +398,7 @@ int main(int argc, char **argv)
 
     if (mode == "kernels")
     {
-        const bool needs_bsgs = only.empty() || only == "conv32";
+        const bool needs_bsgs = only.empty() || only == "conv32" || only == "conv32_hoist";
         Env E(limbs, needs_bsgs ? 1 : 2);
         Ciphertext o, m;
         vector<uint64_t> y;
@@ -363,6 +415,14 @@ int main(int argc, char **argv)
             const string w = string("prim_") + op;
             auto f = op_of(E, op);
             measure(w.c_str(), [&] { f(s); }, reps);
+        }
+        if (want("conv32_hoist"))
+        { /* last, because it permutes the rotation keys in place */
+            hoisted::permute_keys(*E.ctx, E.gk, bsgs_steps(E));
+            hoisted::Conv hconv(*E.ctx, E.ct, E.gk);
+            const auto diag = diagonals(E);
+            measure("conv32_hoist", [&] { hconv(diag, E.t1, o); }, reps);
+            report_hoist(E, "conv32_hoist", hconv.steps, o);
         }
     }
     else if (mode == "tab2")
@@ -425,12 +485,23 @@ int main(int argc, char **argv)
     else if (mode == "convimg")
     {
         const int img = atoi(argv[3]);
+        const bool hoist = argc > 4 && string(argv[4]) == "hoist";
         Env E(limbs, 1, img);
+        if (hoist)
+            hoisted::permute_keys(*E.ctx, E.gk, bsgs_steps(E));
+        hoisted::Conv hconv(*E.ctx, E.ct, E.gk);
+        const auto diag = diagonals(E);
         Ciphertext o;
         double t0 = now_ms();
-        conv(E, o);
+        if (hoist)
+            hconv(diag, E.t1, o);
+        else
+            conv(E, o);
         const double t = now_ms() - t0;
-        row(("convimg" + to_string(img)).c_str(), limbs, 1, t, 1000.0 / t);
+        const string w = "convimg" + to_string(img) + (hoist ? "_hoist" : "");
+        row(w.c_str(), limbs, 1, t, 1000.0 / t);
+        if (hoist)
+            report_hoist(E, w.c_str(), hconv.steps, o);
     }
     else if (mode == "thru")
     {

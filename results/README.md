@@ -11,6 +11,7 @@ Lines that start with `#` name the columns. Every latency is in milliseconds unl
 | `prim`, `seq` | `seal_layoutbud` | layout, its parameters, operation, total, CPU-DPU transfer, DPU computation, CPU rearrangement, check |
 | `step`, `stepcold` | `seal_layoutbud` | one step of an operation, after the warm-up and in the first run |
 | `row` | CPU and GPU baselines | workload, limbs, threads or GPU, latency, then throughput or decryption error |
+| `step`, `check` | `cpu_paper`, after `conv32_hoist` | part of Conv, limbs, latency, and the largest absolute error of the decrypted output |
 | `tab2` | CPU and GPU baselines | operation, limbs, threads or GPU, median, minimum, maximum, runs |
 
 The variant `cold` is the first run of a workload, which also loads kernels, tables, and keys. The paper reports `warm` runs.
@@ -21,6 +22,10 @@ The last column of a check is `PASS` when the output matches SEAL. `pim/figure5_
 
 - **`prim_rescale` and `prim_hmult` (36 rows).** The operation is correct. The benchmark that wrote these files evaluated the check before the operation. The benchmark in this repository runs them in the right order, and the runs in `pim/table5` pass.
 - **`evalmod` at 27 limbs with 1024 DPUs, 28 limbs with 512 DPUs, and 30 limbs with 1024 DPUs (3 rows).** A key overlapped a scratch buffer in MRAM. We fixed the backend and repeated these three configurations. `pim/figure5_scaling/rerun` has the correct runs, which `analysis/data.py` uses.
+
+## Conv on the CPU
+
+`conv32` performs a complete key switching for every rotation, because SEAL has no hoisted rotation. The CPU results of the paper use it. `conv32_hoist` performs the hoisted Conv of the PIM backend on one CPU core (`baselines/cpu/hoisted_conv.h`).
 
 ## Conv on the GPU
 
