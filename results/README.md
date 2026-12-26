@@ -23,9 +23,9 @@ The last column of a check is `PASS` when the output matches SEAL. `pim/figure5_
 - **`prim_rescale` and `prim_hmult` (36 rows).** The operation is correct. The benchmark that wrote these files evaluated the check before the operation. The benchmark in this repository runs them in the right order, and the runs in `pim/table5` pass.
 - **`evalmod` at 27 limbs with 1024 DPUs, 28 limbs with 512 DPUs, and 30 limbs with 1024 DPUs (3 rows).** A key overlapped a scratch buffer in MRAM. We fixed the backend and repeated these three configurations. `pim/figure5_scaling/rerun` has the correct runs, which `analysis/data.py` uses.
 
-## Conv on the CPU
+## Conv and the networks on the CPU
 
-`conv32` performs a complete key switching for every rotation, because SEAL has no hoisted rotation. The CPU results of the paper use it. `conv32_hoist` performs the hoisted Conv of the PIM backend on one CPU core (`baselines/cpu/hoisted_conv.h`).
+`conv32` performs a complete key switching for every rotation, because SEAL has no hoisted rotation. The CPU results of the paper use it. `conv32_hoist` performs the hoisted Conv of the PIM backend on one CPU core (`baselines/cpu/hoisted_conv.h`). The rows `lola_hoist` and `lenet_hoist` are the two networks with hoisted linear layers. Their other operations are those of `lola` and `lenet`.
 
 ## Conv on the GPU
 

@@ -8,7 +8,8 @@ Every result has three steps. An experiment script measures it and writes to `ou
 | Table 4 | `section6` | `experiments/table4.sh`, `experiments/table5.sh` | `pim/table4`, `pim/table5` | `tables.py` |
 | Table 5 | `section6` | `experiments/table5.sh` | `pim/table5` | `tables.py` |
 | Tables 4 and 5, CPU | any | `baselines/cpu/run.sh latency` | `cpu` | `tables.py` |
-| Conv on the CPU with hoisted rotations | `main` | `baselines/cpu/run.sh conv_hoist` | | |
+| Conv and LoLA-x² on the CPU with hoisted rotations | `main` | `baselines/cpu/run.sh conv_hoist lola_hoist` | | |
+| LeNet-ReLU on the CPU with hoisted rotations | `bootstrapping` | see `nexus/README.md` on that branch | | |
 | Tables 4 and 5, GPU | any | `baselines/gpu/run.sh latency` | `gpu` | `tables.py` |
 | §III, throughput | any | `baselines/cpu/run.sh throughput` | `cpu/throughput` | `tables.py` |
 | Figure 4(a), (b) | `section6` | `experiments/figure4_layout.sh` | `pim/figure4_layout` | `figure4.py` |

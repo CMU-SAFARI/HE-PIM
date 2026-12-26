@@ -1,19 +1,22 @@
 /* LoLA-x^2 (MNIST) end to end with Microsoft SEAL on one CPU core: the CPU
    baseline of run_lola.cpp. Same parameters (N = 2^16, chain {60, 59 x 5, 60}),
    synthetic weights, topology and BSGS schedule; SEAL's rotate_vector,
-   multiply_plain and add_many. The decrypted output is checked against the
-   same network evaluated on cleartext vectors in double precision.
+   multiply_plain and add_many. With `hoist`, the linear layers use the algorithm
+   of the PIM backend instead (hoisted_conv.h). The decrypted output is checked
+   against the same network evaluated on cleartext vectors in double precision.
 
-   Usage: cpu_lola [reps]      CSV on stdout:
-     row,lola,<layer>,cpu_ms             per layer and total
-     check,lola,<rel_err>,<PASS|FAIL>    against the cleartext network */
+   Usage: cpu_lola [reps] [hoist]      CSV on stdout, where <net> is lola or lola_hoist:
+     row,<net>,<layer>,cpu_ms             per layer and total
+     check,<net>,<rel_err>,<PASS|FAIL>    against the cleartext network */
 #include "seal/seal.h"
+#include "hoisted_conv.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <string>
 #include <vector>
 using namespace std;
 using namespace seal;
@@ -36,6 +39,7 @@ struct Env
     unique_ptr<Decryptor> dec;
     Ciphertext x;
     double scale;
+    bool hoist = false; /* gk then holds the keys that hoisted::permute_keys permutes */
 };
 
 static void bsgs_dims(int T, int &t1, int &t2)
@@ -73,6 +77,20 @@ static void bsgs(Env &E, const Ciphertext &x, int T, const vector<vector<Plainte
     int t1, t2;
     bsgs_dims(T, t1, t2);
     const int maps = (int)diags.size();
+    if (E.hoist)
+    {
+        vector<int> baby, giant;
+        for (int i = 0; i < t1; i++)
+            baby.push_back(i);
+        for (int j = 0; j < t2; j++)
+            giant.push_back(j * t1);
+        vector<hoisted::Diagonals> d(maps, hoisted::Diagonals(t2));
+        for (int m = 0; m < maps; m++)
+            for (int k = 0; k < T; k++)
+                d[m][k / t1].push_back(&diags[m][k % t1]);
+        hoisted::Conv(*E.ctx, x, E.gk)(baby, giant, d, outs);
+        return;
+    }
     vector<Ciphertext> baby(t1);
     baby[0] = x;
     for (int i = 1; i < t1; i++)
@@ -190,6 +208,8 @@ int main(int argc, char **argv)
 {
     const int reps = argc > 1 ? atoi(argv[1]) : 1;
     Env E;
+    E.hoist = argc > 2 && string(argv[2]) == "hoist";
+    const char *net = E.hoist ? "lola_hoist" : "lola";
     vector<int> bits{ 60 };
     for (size_t i = 0; i + 2 < LIMBS; i++)
         bits.push_back(59);
@@ -216,6 +236,8 @@ int main(int argc, char **argv)
     sort(steps.begin(), steps.end());
     steps.erase(unique(steps.begin(), steps.end()), steps.end());
     E.kg->create_galois_keys(steps, E.gk);
+    if (E.hoist)
+        hoisted::permute_keys(*E.ctx, E.gk, steps);
     E.dec.reset(new Decryptor(*E.ctx, E.kg->secret_key()));
     E.ev.reset(new Evaluator(*E.ctx));
     E.enc.reset(new CKKSEncoder(*E.ctx));
@@ -249,10 +271,10 @@ int main(int argc, char **argv)
     double tot = 0;
     for (int i = 0; i < 5; i++)
     {
-        printf("row,lola,%s,%.1f\n", names[i], L.t[i] / reps);
+        printf("row,%s,%s,%.1f\n", net, names[i], L.t[i] / reps);
         tot += L.t[i] / reps;
     }
-    printf("row,lola,total,%.1f\n", tot);
+    printf("row,%s,total,%.1f\n", net, tot);
 
     /* cleartext reference */
     vector<double> h(img.size(), 0.0);
@@ -279,6 +301,6 @@ int main(int argc, char **argv)
         err = max(err, fabs(va[i] - ref[i]));
         mag = max(mag, fabs(ref[i]));
     }
-    printf("check,lola,%.3e,%s,mag=%.3e\n", err / mag, err / mag < 1e-3 ? "PASS" : "FAIL", mag);
+    printf("check,%s,%.3e,%s,mag=%.3e\n", net, err / mag, err / mag < 1e-3 ? "PASS" : "FAIL", mag);
     return 0;
 }

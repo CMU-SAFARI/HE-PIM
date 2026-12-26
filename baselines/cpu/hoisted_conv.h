@@ -1,9 +1,9 @@
-/* BSGS Conv with hoisting on one CPU core, on unmodified Microsoft SEAL 4.1.2.
+/* BSGS Conv and linear layers with hoisting on one CPU core, on top of Microsoft SEAL 4.1.2.
 
    SEAL has no hoisted rotation. This header builds one from SEAL's NTT, Galois, and modular
    arithmetic, with the key-switching algorithm of Evaluator::switch_key_inplace (one digit per
-   limb, one special prime P). It is the algorithm of the PIM backend and of conv32_hoist in
-   baselines/gpu/gpu_phantom.cu:
+   limb, one special prime P). It is the algorithm of the PIM backend and of the hoisted Conv of the
+   GPU baseline:
      baby steps   one ModUp shared by all rotations, then a key multiplication and a ModDown each
      inner sums   one fused multiply-accumulate per giant step, with one reduction per sum
      giant steps  a ModUp and a key multiplication each, summed in basis PQ, and one ModDown
@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <numeric>
+#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -28,7 +30,7 @@ using namespace seal::util;
 using u64 = std::uint64_t;
 using u128 = unsigned __int128;
 
-/* milliseconds of each part of the last conv() */
+/* milliseconds of each part of the last call */
 struct Steps
 {
     double modup = 0, baby = 0, inner = 0, giant = 0, moddown = 0;
@@ -47,10 +49,17 @@ inline void permute_keys(const SEALContext &ctx, GaloisKeys &gk, const std::vect
     auto &kd = *ctx.key_context_data();
     const std::size_t N = kd.parms().poly_modulus_degree(), K = kd.parms().coeff_modulus().size();
     std::vector<u64> t(N);
+    std::set<std::uint32_t> elts;
     for (int s : steps)
+        if (s)
+            elts.insert(kd.galois_tool()->get_elt_from_step(s));
+    for (std::uint32_t elt : elts)
     {
-        const std::uint32_t by = kd.galois_tool()->get_elt_from_step(restore ? s : -s);
-        for (PublicKey &digit : gk.data()[GaloisKeys::get_index(kd.galois_tool()->get_elt_from_step(s))])
+        std::uint32_t by = elt; /* the inverse of elt mod 2N, by Newton iteration */
+        for (int i = 0; i < 5; i++)
+            by *= 2 - elt * by;
+        by = restore ? elt : by & (std::uint32_t)(2 * N - 1);
+        for (PublicKey &digit : gk.data()[GaloisKeys::get_index(elt)])
             for (std::size_t p = 0; p < 2; p++)
                 for (std::size_t I = 0; I < K; I++)
                 {
@@ -60,6 +69,9 @@ inline void permute_keys(const SEALContext &ctx, GaloisKeys &gk, const std::vect
                 }
     }
 }
+
+/* diag[j][i] multiplies the rotation by giant[j] + baby[i]. A null pointer is a zero diagonal. */
+using Diagonals = std::vector<std::vector<const Plaintext *>>;
 
 class Conv
 {
@@ -74,43 +86,68 @@ public:
             throw std::invalid_argument("hoisted::Conv: 128-bit accumulators hold at most 63 digits");
     }
 
-    /* out = sum over d < T of diag[d] * rot(ct, d), with d = j t1 + i. The keys of steps i < t1 and
-       j t1 must be permuted by permute_keys. Every diagonal is in NTT form at the level of ct. */
+    /* out = sum over d < T of diag[d] * rot(ct, d), with baby steps i < t1 and giant steps j t1 */
     void operator()(const std::vector<const Plaintext *> &diag, int t1, Ciphertext &out)
     {
-        const int T = (int)diag.size(), t2 = (T + t1 - 1) / t1;
-        if (t1 > 256)
+        const int T = (int)diag.size();
+        std::vector<int> baby(t1), giant;
+        std::iota(baby.begin(), baby.end(), 0);
+        Diagonals d;
+        for (int g = 0; g < T; g += t1)
+        {
+            giant.push_back(g);
+            d.emplace_back(diag.begin() + g, diag.begin() + std::min(g + t1, T));
+        }
+        std::vector<Ciphertext> outs;
+        (*this)(baby, giant, { d }, outs);
+        out = std::move(outs[0]);
+    }
+
+    /* outs[m] = sum over j and i of rot(maps[m][j][i] * rot(ct, baby[i]), giant[j]). All maps share the
+       baby steps. The keys of all nonzero steps must be permuted by permute_keys. Every diagonal is in
+       NTT form at the level of ct, and all have the same scale. */
+    void operator()(
+        const std::vector<int> &baby, const std::vector<int> &giant, const std::vector<Diagonals> &maps,
+        std::vector<Ciphertext> &outs)
+    {
+        const std::size_t nb = baby.size();
+        if (nb > 256)
             throw std::invalid_argument("hoisted::Conv: 128-bit accumulators hold at most 256 products");
         const std::size_t R = L_ + 1, poly = L_ * N_, ext = R * N_;
         auto pool = MemoryManager::GetPool(); /* keeps its memory between runs, as in SEAL's operations */
         auto digits = allocate_uint(poly, pool), coeff = allocate_uint(poly, pool), tmp = allocate_uint(N_, pool);
-        auto baby = allocate_uint(t1 * 2 * ext, pool), inner = allocate_uint(2 * poly, pool);
-        auto ks = allocate_uint(2 * N_, pool), acc = allocate_zero_uint(2 * ext, pool);
+        auto rotated = allocate_uint(nb * 2 * ext, pool), inner = allocate_uint(2 * poly, pool);
+        auto ks = allocate_uint(2 * N_, pool), acc = allocate_uint(2 * ext, pool);
         std::vector<const u64 *> a, b0, b1;
         steps = Steps();
 
-        /* baby steps: baby[i] = rot(ct, i). Polynomial p of baby[i] starts at (2 i + p) R N. */
-        auto at = [&](int i, std::size_t p) {
-            return baby.get() + (2 * i + p) * ext;
+        /* baby steps: polynomial p of rot(ct, baby[i]) starts at (2 i + p) R N */
+        auto at = [&](std::size_t i, std::size_t p) {
+            return rotated.get() + (2 * i + p) * ext;
         };
-        for (std::size_t p = 0; p < 2; p++)
-            std::copy(ct_.data(p), ct_.data(p) + poly, at(0, p));
         double t = ms();
-        to_coeff(ct_.data(1), coeff.get());
-        for (std::size_t r = 0; r < R; r++)
+        if (std::any_of(baby.begin(), baby.end(), [](int s) { return s != 0; }))
         {
-            modup(ct_.data(1), coeff.get(), r, digits.get(), a);
-            lap(steps.modup, t);
-            for (int i = 1; i < t1; i++)
+            to_coeff(ct_.data(1), coeff.get());
+            for (std::size_t r = 0; r < R; r++)
             {
-                key(i, r, b0, b1);
-                mul_acc(a, b0, b1, modulus(r), at(i, 0) + r * N_, at(i, 1) + r * N_);
+                modup(ct_.data(1), coeff.get(), r, digits.get(), a);
+                lap(steps.modup, t);
+                for (std::size_t i = 0; i < nb; i++)
+                {
+                    if (!baby[i])
+                        continue;
+                    key(baby[i], r, b0, b1);
+                    mul_acc(a, b0, b1, modulus(r), at(i, 0) + r * N_, at(i, 1) + r * N_);
+                }
+                lap(steps.baby, t);
             }
-            lap(steps.baby, t);
         }
-        for (int i = 1; i < t1; i++)
+        for (std::size_t i = 0; i < nb; i++)
         {
-            const std::uint32_t elt = gt_.get_elt_from_step(i);
+            if (!baby[i])
+                continue;
+            const std::uint32_t elt = gt_.get_elt_from_step(baby[i]);
             for (std::size_t p = 0; p < 2; p++)
             {
                 moddown(at(i, p), tmp.get());
@@ -127,59 +164,73 @@ public:
         }
         lap(steps.baby, t);
 
-        Ciphertext y(ctx_, ct_.parms_id());
-        y.resize(2);
-        y.is_ntt_form() = true;
-        y.scale() = ct_.scale() * diag[0]->scale();
-        for (int j = 0; j < t2; j++)
+        outs.clear();
+        for (const Diagonals &diag : maps)
         {
-            /* inner sum of giant step j */
-            const int terms = std::min(t1, T - j * t1);
-            for (std::size_t l = 0; l < L_; l++)
+            Ciphertext y(ctx_, ct_.parms_id());
+            y.resize(2);
+            y.is_ntt_form() = true;
+            std::fill(y.data(), y.data() + 2 * poly, 0);
+            std::fill(acc.get(), acc.get() + 2 * ext, 0);
+            bool summed = false; /* does acc hold a giant step? */
+            for (std::size_t j = 0; j < giant.size(); j++)
             {
-                a.clear();
-                b0.clear();
-                b1.clear();
-                for (int i = 0; i < terms; i++)
-                {
-                    a.push_back(diag[j * t1 + i]->data() + l * N_);
-                    b0.push_back(at(i, 0) + l * N_);
-                    b1.push_back(at(i, 1) + l * N_);
-                }
-                u64 *o = j ? inner.get() : y.data(0), *o1 = j ? inner.get() + poly : y.data(1);
-                mul_acc(a, b0, b1, qk_[l], o + l * N_, o1 + l * N_);
-            }
-            lap(steps.inner, t);
-            if (!j)
-                continue;
-            /* giant step j: key switching without its ModDown, summed in basis PQ */
-            const std::uint32_t elt = gt_.get_elt_from_step(j * t1);
-            const u64 *c1 = inner.get() + poly;
-            to_coeff(c1, coeff.get());
-            for (std::size_t r = 0; r < R; r++)
-            {
-                modup(c1, coeff.get(), r, digits.get(), a);
-                key(j * t1, r, b0, b1);
-                mul_acc(a, b0, b1, modulus(r), ks.get(), ks.get() + N_);
-                for (std::size_t p = 0; p < 2; p++)
-                    add_rotated(ks.get() + p * N_, elt, modulus(r), acc.get() + p * ext + r * N_, tmp.get());
-            }
-            for (std::size_t l = 0; l < L_; l++)
-                add_rotated(inner.get() + l * N_, elt, qk_[l], y.data(0) + l * N_, tmp.get());
-            lap(steps.giant, t);
-        }
-        if (t2 > 1)
-            for (std::size_t p = 0; p < 2; p++)
-            {
-                moddown(acc.get() + p * ext, tmp.get());
+                /* inner sum of giant step j */
+                bool any = false;
                 for (std::size_t l = 0; l < L_; l++)
                 {
-                    CoeffIter x(y.data(p) + l * N_);
-                    add_poly_coeffmod(x, ConstCoeffIter(acc.get() + p * ext + l * N_), N_, qk_[l], x);
+                    a.clear();
+                    b0.clear();
+                    b1.clear();
+                    for (std::size_t i = 0; i < diag[j].size(); i++)
+                    {
+                        const Plaintext *d = diag[j][i];
+                        if (!d)
+                            continue;
+                        y.scale() = ct_.scale() * d->scale();
+                        any = true;
+                        a.push_back(d->data() + l * N_);
+                        b0.push_back((baby[i] ? at(i, 0) : ct_.data(0)) + l * N_);
+                        b1.push_back((baby[i] ? at(i, 1) : ct_.data(1)) + l * N_);
+                    }
+                    mul_acc(a, b0, b1, qk_[l], inner.get() + l * N_, inner.get() + poly + l * N_);
                 }
+                lap(steps.inner, t);
+                if (!any)
+                    continue;
+                if (!giant[j])
+                {
+                    for (std::size_t p = 0; p < 2; p++)
+                        add_to(y.data(p), inner.get() + p * poly);
+                    lap(steps.inner, t);
+                    continue;
+                }
+                /* giant step j: key switching without its ModDown, summed in basis PQ */
+                const std::uint32_t elt = gt_.get_elt_from_step(giant[j]);
+                const u64 *c1 = inner.get() + poly;
+                summed = true;
+                to_coeff(c1, coeff.get());
+                for (std::size_t r = 0; r < R; r++)
+                {
+                    modup(c1, coeff.get(), r, digits.get(), a);
+                    key(giant[j], r, b0, b1);
+                    mul_acc(a, b0, b1, modulus(r), ks.get(), ks.get() + N_);
+                    for (std::size_t p = 0; p < 2; p++)
+                        add_rotated(ks.get() + p * N_, elt, modulus(r), acc.get() + p * ext + r * N_, tmp.get());
+                }
+                for (std::size_t l = 0; l < L_; l++)
+                    add_rotated(inner.get() + l * N_, elt, qk_[l], y.data(0) + l * N_, tmp.get());
+                lap(steps.giant, t);
             }
-        lap(steps.moddown, t);
-        out = std::move(y);
+            if (summed)
+                for (std::size_t p = 0; p < 2; p++)
+                {
+                    moddown(acc.get() + p * ext, tmp.get());
+                    add_to(y.data(p), acc.get() + p * ext);
+                }
+            lap(steps.moddown, t);
+            outs.push_back(std::move(y));
+        }
     }
 
     Steps steps;
@@ -272,6 +323,14 @@ private:
                 o1[n0 + n] = barrett_reduce_128(w1, q);
             }
         }
+    }
+
+    /* y += x for one polynomial of L limbs */
+    void add_to(u64 *y, const u64 *x) const
+    {
+        for (std::size_t l = 0; l < L_; l++)
+            add_poly_coeffmod(
+                ConstCoeffIter(y + l * N_), ConstCoeffIter(x + l * N_), N_, qk_[l], CoeffIter(y + l * N_));
     }
 
     /* y += rot(x) mod q */
