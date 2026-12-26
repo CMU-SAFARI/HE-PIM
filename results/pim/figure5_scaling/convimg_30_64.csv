@@ -1,0 +1,4 @@
+#row,workload,limbs,budget,dpus,k,variant,total_ms,xfer_ms,dpu_ms,host_ms,ok
+row,convimg,30,cpu,0,0,seal,322988.00,0,0,322988.00,PASS
+row,convimg,30,2048,1920,64,cold,493498.89,105498.30,101984.52,286016.08,PASS
+row,convimg,30,2048,1920,64,warm,416677.01,98560.56,102625.08,215491.37,PASS

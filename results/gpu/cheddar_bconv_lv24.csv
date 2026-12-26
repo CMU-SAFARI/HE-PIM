@@ -1,0 +1,8 @@
+#row,workload,limbs,gpu,ms,check
+row,bconv,25,A100,0.662,0.00e+00
+#row,workload,limbs,gpu,ms,check
+row,prim_relin,25,A100,1.233,0.00e+00
+#row,workload,limbs,gpu,ms,check
+row,prim_hmult,25,A100,1.562,1.27e-12
+#row,workload,limbs,gpu,ms,check
+row,bconv,25,A100,0.661,0.00e+00

@@ -1,0 +1,14 @@
+#row,workload,limbs,threads,ms_per_op,ops_per_s
+row,thru_pmul,25,1,13.746,72.7509
+#row,workload,limbs,threads,ms_per_op,ops_per_s
+row,thru_pmul,25,2,14.855,134.6352
+#row,workload,limbs,threads,ms_per_op,ops_per_s
+row,thru_pmul,25,4,17.559,227.8007
+#row,workload,limbs,threads,ms_per_op,ops_per_s
+row,thru_pmul,25,8,23.665,338.0583
+#row,workload,limbs,threads,ms_per_op,ops_per_s
+row,thru_pmul,25,16,40.708,393.0460
+#row,workload,limbs,threads,ms_per_op,ops_per_s
+row,thru_pmul,25,32,44.508,718.9641
+#row,workload,limbs,threads,ms_per_op,ops_per_s
+row,thru_pmul,25,64,89.070,718.5356

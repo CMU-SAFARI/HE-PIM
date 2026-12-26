@@ -1,0 +1,6 @@
+#tab2,workload,limbs,threads,median_ms,min_ms,max_ms,n
+tab2,ntt,25,1,53.772,53.657,59.249,11
+tab2,intt,25,1,43.693,43.628,61.471,11
+tab2,pmul,25,1,11.969,11.491,12.017,11
+tab2,automorph,25,1,2.316,2.290,2.581,11
+tab2,bconv,25,1,52.259,52.214,60.122,11

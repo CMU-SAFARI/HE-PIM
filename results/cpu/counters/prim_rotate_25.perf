@@ -1,0 +1,12 @@
+
+7373525203,,cycles,981230076,45.00,,
+28968599378,,instructions,985224341,45.00,3.93,insn per cycle
+7804460,,ls_refills_from_sys.ls_mabresp_lcl_dram,989367244,45.00,,
+746,,ls_refills_from_sys.ls_mabresp_rmt_dram,993221191,45.00,,
+5908040,,ls_hw_pf_dc_fill.ls_mabresp_lcl_dram,997080428,45.00,,
+1780,,ls_hw_pf_dc_fill.ls_mabresp_rmt_dram,996046613,45.00,,
+47200442,,l2_pf_miss_l2_l3,992040065,45.00,,
+243809904,,l2_pf_miss_l2_hit_l3,988045318,45.00,,
+85485960,,l2_pf_hit_l2,984045168,45.00,,
+19179101,,l2_cache_req_stat.ic_dc_miss_in_l2,980185421,45.00,,
+431978642,,l2_cache_req_stat.ic_dc_hit_in_l2,979434965,45.00,,

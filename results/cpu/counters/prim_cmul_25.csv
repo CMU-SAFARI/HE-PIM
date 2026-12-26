@@ -1,0 +1,2 @@
+#row,workload,limbs,threads,ms_per_op,ops_per_s
+row,prim_cmul,25,1,30.765,32.5043

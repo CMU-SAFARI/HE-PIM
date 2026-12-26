@@ -1,0 +1,2 @@
+#row,workload,limbs,gpu,ms,check
+row,evalmod,25,A100,12.654,1.18e-11

@@ -1,0 +1,11 @@
+#row,workload,limbs,threads,ms_per_op,ops_per_s
+row,conv32,27,1,66216.428,0.0151
+row,bconv,27,1,116.825,8.5598
+row,evalmod,27,1,2771.827,0.3608
+row,prim_rotate,27,1,841.203,1.1888
+row,prim_pmul,27,1,14.538,68.7872
+row,prim_hadd,27,1,5.684,175.9273
+row,prim_cmul,27,1,34.211,29.2302
+row,prim_relin,27,1,839.094,1.1918
+row,prim_rescale,27,1,61.721,16.2019
+row,prim_hmult,27,1,930.311,1.0749

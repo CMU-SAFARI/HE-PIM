@@ -1,0 +1,156 @@
+# HE-PIM: Homomorphic Encryption on a Real-World Processing-in-Memory System
+
+HE-PIM is an implementation of the CKKS homomorphic encryption (HE) scheme on the first publicly-available real-world processing-in-memory (PIM) architecture, the [UPMEM](https://www.upmem.com/) PIM architecture.
+The UPMEM PIM architecture combines traditional DRAM memory arrays with general-purpose in-order cores, called DRAM Processing Units (DPUs), integrated in the same chip.
+
+HE-PIM extends Microsoft SEAL 4.1.2 with an `upmem` backend, which executes the arithmetic operations and the algorithmic subroutines of CKKS on the DPUs.
+We use HE-PIM to characterize homomorphic operations, convolution, polynomial evaluation, bootstrapping, and end-to-end neural networks on a UPMEM system with 2560 DPUs.
+This repository also contains the baseline CPU and GPU implementations, our raw measurements, and the scripts that generate the tables and figures of the paper.
+
+All arithmetic operations and algorithmic subroutines produce the same bits as SEAL on the CPU. Hoisted and deferred key switching change the noise, and their tests compare decrypted values.
+
+## Citation
+
+Please cite the following paper if you find this repository useful.
+
+Harshita Gupta, Mayank Kabra, Priyam Mehta, Phillip Widdowson, Tathagata Barik, Nisa Bostancı, Konstantinos Kanellopoulos, Juan Gómez-Luna, Antonio J. Peña, Mohammad Sadrosadati, and Onur Mutlu, "HE-PIM: Demystifying Homomorphic Operations on a Real-World Processing-in-Memory System," 2026.
+
+Bibtex entry for citation:
+```
+@misc{gupta2026hepim,
+  title={{HE-PIM: Demystifying Homomorphic Operations on a Real-World Processing-in-Memory System}},
+  author={Harshita Gupta and Mayank Kabra and Priyam Mehta and Phillip Widdowson and Tathagata Barik and Nisa Bostancı and Konstantinos Kanellopoulos and Juan Gómez-Luna and Antonio J. Peña and Mohammad Sadrosadati and Onur Mutlu},
+  year={2026}
+}
+```
+
+## Repository Structure
+
+We point out next the repository structure and some important folders and files.
+
+```
+.
++-- LICENSE
++-- README.md
++-- THIRD_PARTY.md
++-- build.sh
++-- SEAL/
+|   +-- native/src/seal/upmem/
+|   |   +-- dpu/
+|   |   +-- host/
+|   |   +-- support/
++-- benchmarks/
++-- baselines/
+|   +-- cpu/
+|   +-- gpu/
++-- experiments/
++-- results/
++-- analysis/
++-- docs/
+|   +-- REPRODUCE.md
+```
+
+- `SEAL/native/src/seal/upmem/` is the UPMEM backend. `dpu/` has the kernels that run on the DPUs, `host/` has the code that allocates DPUs, moves data, and launches kernels, and `support/` has the headers that both sides share.
+- `benchmarks/` has one test per operation and the drivers of the paper's experiments.
+- `baselines/` has the CPU baseline on SEAL, and the GPU baselines on Phantom and Cheddar.
+- `experiments/` has the scripts that run the experiments of the paper on a UPMEM system.
+- `results/` has our raw measurements, and `analysis/` has the scripts that turn them into tables and figures.
+
+The rest of `SEAL/` is SEAL 4.1.2. Our changes to it are limited to `context.{h,cpp}`, `evaluator.{h,cpp}`, and the CMake files, and they take effect only when the UPMEM backend is enabled.
+
+### Versions
+
+The paper uses three versions of the backend. Check out the version that belongs to the result you want to reproduce.
+
+| Version | Used for | Contents |
+|---|---|---|
+| tag `section6` | §V-C and §VI | The characterized backend. |
+| branch `main` | §VII | Radix-4 NTT, block transfers in base conversion, cycle counters, and the kernels that emulate a hardware multiplier. HMult takes 2.1 s instead of 2.9 s. Use this version for new work. |
+| `bootstrapping/` on `main` | Bootstrapping and LeNet-ReLU | The backend with the CKKS bootstrapping of NEXUS. This directory is under GPL-3.0. |
+
+## Installation
+
+### Prerequisites
+
+- UPMEM SDK (we use version 2023.1.0) and a UPMEM system
+- CMake 3.13 or later, a C++17 compiler, and OpenMP
+- Python 3 and matplotlib, for the tables and figures
+
+The first build downloads the dependencies of SEAL (Microsoft GSL, zlib, and Zstandard).
+
+### Getting Started
+
+Clone the repository:
+```bash
+git clone https://github.com/CMU-SAFARI/HE-PIM.git
+cd HE-PIM
+```
+
+Build the backend, the DPU kernels, and the benchmarks:
+```bash
+source <upmem-sdk>/upmem_env.sh
+./build.sh
+```
+
+The benchmarks load the DPU binaries that `build.sh` installs. Rerun `build.sh` after each change to a kernel.
+
+## Running HE-PIM
+
+### Tests
+
+The following script compares every operation of the backend with SEAL on the CPU.
+```bash
+export HEPIM_BAD_RANKS=0,37,39   # only if your system has faulty ranks
+experiments/check.sh
+```
+
+The experiments of the paper use up to 1920 DPUs. Smaller systems can run smaller parameters. For example, the following command checks every operation at N = 4096.
+```bash
+build/benchmarks/seal_lc 4096 4
+```
+
+### Tables and Figures
+
+The following commands generate the tables and figures of the paper from the raw measurements in `results/`. They do not need a UPMEM system. The figures appear in `figures/`.
+```bash
+pip install -r requirements.txt
+python3 analysis/tables.py
+for i in 4 5 6 7; do python3 analysis/figure$i.py; done
+```
+
+### Experiments
+
+[docs/REPRODUCE.md](docs/REPRODUCE.md) maps every table and figure to its version, command, data, and script. [results/README.md](results/README.md) describes the format of the measurements.
+
+## Extending HE-PIM
+
+A kernel consists of `dpu/<kernel>.c`, a host function that launches it, and a context header in `support/` with its arguments.
+
+`host/lc_layout.{h,cpp}` implements the split-limb data layout. It splits each limb of N coefficients into k slices, one per DPU, and L limbs therefore occupy L x k DPUs. The host performs every exchange between DPUs. The backend allocates the DPUs once and keeps the NTT tables and the key-switching keys in MRAM between operations.
+
+Compile a kernel whose `switch` has four or more cases with `-fno-jump-tables`. A jump table makes these DPU binaries fault at launch.
+
+### Environment Variables
+
+| Variable | Effect |
+|---|---|
+| `HEPIM_BAD_RANKS=a,b` | Keeps the listed DPU ranks out of every allocation. The default is none. |
+| `HEPIM_LC_K=k` | Slices per limb. The default is the largest power of two that fits the available DPUs. |
+| `HEPIM_LAYOUT=LP1` | Uses one DPU per limb instead of the split-limb layout. |
+| `HEPIM_AUTO_DPU=1` | Runs the automorphism on the DPUs. The default is the host. |
+| `HEPIM_HOST_ASSIST=1` | Runs ModUp and ModDown of key switching on the host. |
+| `HEPIM_EW_BATCH=1` | Batches element-wise operations over many ciphertexts. |
+| `HEPIM_NO_SHOUP=1`, `HEPIM_NO_HOIST=1`, `HEPIM_NO_DEFER=1` | Disables Shoup multiplication, hoisted ModUp, or deferred ModDown. |
+| `HEPIM_COUNT_MRAM=1` | Counts the MRAM traffic of the kernels. |
+
+The `main` branch adds `HEPIM_COUNT_CYCLES=1`, which measures the kernel time on the DPUs, `HEPIM_COUNT_OPS=1`, which counts modular operations, and `HEPIM_BIN_SUFFIX=_fast`, which selects the kernels that emulate a hardware multiplier. Those kernels are for timing and compute wrong results.
+
+## Getting Help
+
+If you have any suggestions for improvement, find a bug, or have further questions, please post an issue at the [issue page](https://github.com/CMU-SAFARI/HE-PIM/issues).
+
+## License
+
+Our code is under the MIT license ([LICENSE](LICENSE)). [THIRD_PARTY.md](THIRD_PARTY.md) lists the licenses of the software that we include, link, or compare against. The directory `bootstrapping/` on `main` is under GPL-3.0, because it includes code from NEXUS.
+
+The code is a research prototype. Do not use it to protect real data.

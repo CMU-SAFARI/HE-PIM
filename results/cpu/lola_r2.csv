@@ -1,0 +1,8 @@
+#row,net,layer,cpu_ms
+row,lola,conv5x5_5maps,31767.5
+row,lola,square_5,336.2
+row,lola,dense_845_100,8009.6
+row,lola,square_1,32.8
+row,lola,dense_100_10,510.5
+row,lola,total,40656.7
+check,lola,1.738e-11,PASS,mag=7.453e-02

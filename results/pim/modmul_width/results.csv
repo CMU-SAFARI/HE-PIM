@@ -1,0 +1,5 @@
+#mode,name,reps,cycles,cycles_per_modmul,check
+0,64-bit Barrett,200,265842080,2596.1,PASS
+1,64-bit Shoup,200,86933792,849.0,PASS
+2,32-bit Barrett,200,33116208,323.4,PASS
+3,32-bit Shoup,200,22684000,221.5,PASS

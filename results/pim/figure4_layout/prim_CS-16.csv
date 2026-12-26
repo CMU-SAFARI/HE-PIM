@@ -1,0 +1,12 @@
+#prim,layout,k,G,dpus,op,total_ms,xfer_ms,dpu_ms,host_ms,ok
+#step,layout,k,G,dpus,seq,idx,step,jobs,total_ms,xfer_ms,dpu_ms,host_ms
+#seq,layout,k,G,dpus,seq,total_ms,xfer_ms,dpu_ms,host_ms,ok
+#stepcold,layout,k,G,dpus,seq,idx,step,jobs,total_ms,xfer_ms,dpu_ms,host_ms  (first run: tables and keys pushed)
+prim,CS-16,16,1,16,hadd,208.367,189.137,9.785,9.445,PASS
+prim,CS-16,16,1,16,pmul,690.166,201.531,478.512,10.122,PASS
+prim,CS-16,16,1,16,cmul,3161.647,218.219,2922.451,20.977,PASS
+prim,CS-16,16,1,16,ntt,5386.432,227.419,5119.504,39.509,PASS
+prim,CS-16,16,1,16,intt,5386.257,232.229,5118.111,35.917,PASS
+prim,CS-16,16,1,16,bconv,6246.850,70.720,6173.758,2.372,PASS
+prim,CS-16,16,1,16,automorph,71.826,57.574,14.159,0.093,PASS
+prim,CS-16,16,1,16,keymul,16469.482,4101.581,12091.108,276.794,PASS

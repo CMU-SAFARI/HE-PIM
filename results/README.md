@@ -1,0 +1,41 @@
+# Raw measurements
+
+Lines that start with `#` name the columns. Every latency is in milliseconds unless its column says otherwise. All runs use N = 2^16. The limb counts of the PIM and SEAL runs include the special prime, so 25 limbs are 24 data limbs and the special prime. Cheddar at level 24 holds 25 main primes.
+
+## Row formats
+
+| Prefix | Written by | Columns |
+|---|---|---|
+| `row` | `seal_paper` | workload, limbs, DPU budget, DPUs used, slices per limb k, variant, total, CPU-DPU transfer, DPU computation, CPU rearrangement, check, then counters |
+| `brk` | `seal_timing` | operation, N, limbs, total, CPU-DPU transfer, DPU computation, CPU rearrangement, MRAM bytes |
+| `prim`, `seq` | `seal_layoutbud` | layout, its parameters, operation, total, CPU-DPU transfer, DPU computation, CPU rearrangement, check |
+| `step`, `stepcold` | `seal_layoutbud` | one step of an operation, after the warm-up and in the first run |
+| `row` | CPU and GPU baselines | workload, limbs, threads or GPU, latency, then throughput or decryption error |
+| `tab2` | CPU and GPU baselines | operation, limbs, threads or GPU, median, minimum, maximum, runs |
+
+The variant `cold` is the first run of a workload, which also loads kernels, tables, and keys. The paper reports `warm` runs.
+
+## Rows marked FAIL
+
+The last column of a check is `PASS` when the output matches SEAL. `pim/figure5_scaling` contains 39 rows marked `FAIL`, and no result of the paper uses a wrong output.
+
+- **`prim_rescale` and `prim_hmult` (36 rows).** The operation is correct. The benchmark that wrote these files evaluated the check before the operation. The benchmark in this repository runs them in the right order, and the runs in `pim/table5` pass.
+- **`evalmod` at 27 limbs with 1024 DPUs, 28 limbs with 512 DPUs, and 30 limbs with 1024 DPUs (3 rows).** A key overlapped a scratch buffer in MRAM. We fixed the backend and repeated these three configurations. `pim/figure5_scaling/rerun` has the correct runs, which `analysis/data.py` uses.
+
+## Future PIM systems
+
+`future/designs.csv` holds the latencies of Figure 7. Each design adds one change to the design above it.
+
+| Design | Change |
+|---|---|
+| `PIM` | The measured backend of the `main` branch, without the time to load and start kernels |
+| `Net` | A network within each rank with the bandwidth of PIMnet, 179.2 GB/s per rank |
+| `Mul` | One pipelined 64-bit modular multiplier per DPU |
+| `Benes` | A Beneš network in each rank, 26 GB/s across ranks, 4x CPU-DPU bandwidth, and ciphertexts that stay in MRAM |
+| `Ideal` | An ideal network, so only DPU computation without multiplication time remains |
+| `Clock` | The 1.41 GHz clock of the A100 |
+| `2x` | Twice the DPUs |
+
+`conv64` is Conv on a 64 x 64 input at 30 limbs. Its `PIM` value scales the latency measured on the `section6` backend (416.7 s) by the speedup of the `main` backend on the 32 x 32 input, and it excludes the time to load and start kernels. The designs keep their speedup on the 32 x 32 input. The GPU values scale the 32 x 32 latencies by the CPU ratio, and Phantom also streams 41 GB of keys over PCIe 4.0 at 25 GB/s.
+
+`future/h100_estimate.csv` estimates Cheddar on the NVIDIA H100 from the Nsight Compute profiles in `gpu/ncu`. `analysis/h100_estimate.py` writes it.

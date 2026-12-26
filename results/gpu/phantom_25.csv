@@ -1,0 +1,10 @@
+#row,workload,limbs,gpu,ms,check
+row,conv32,25,A100,283.670,0.00e+00
+row,evalmod,25,A100,12.741,7.71e-01
+row,prim_rotate,25,A100,3.179,6.36e-09
+row,prim_pmul,25,A100,0.096,0.00e+00
+row,prim_hadd,25,A100,0.101,0.00e+00
+row,prim_cmul,25,A100,0.142,0.00e+00
+row,prim_relin,25,A100,3.170,0.00e+00
+row,prim_rescale,25,A100,0.314,0.00e+00
+row,prim_hmult,25,A100,3.547,1.88e-06

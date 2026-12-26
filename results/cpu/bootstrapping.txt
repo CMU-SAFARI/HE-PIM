@@ -1,0 +1,6 @@
+# NEXUS bootstrapping, N = 2^16, one EPYC 7742 core
+Bootstrapping time rep 0 : 134.295s
+Bootstrapping time rep 1 : 133.926s
+Bootstrapping time rep 2 : 133.98s
+Return cipher level: 16
+Mean absolute error: 2.65046e-05

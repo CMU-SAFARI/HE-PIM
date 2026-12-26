@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite the paper."
+type: software
+title: "HE-PIM"
+license: MIT
+authors: &authors
+  - {family-names: Gupta, given-names: Harshita}
+  - {family-names: Kabra, given-names: Mayank}
+  - {family-names: Mehta, given-names: Priyam}
+  - {family-names: Widdowson, given-names: Phillip}
+  - {family-names: Barik, given-names: Tathagata}
+  - {family-names: Bostancı, given-names: Nisa}
+  - {family-names: Kanellopoulos, given-names: Konstantinos}
+  - {family-names: Gómez-Luna, given-names: Juan}
+  - {family-names: Peña, given-names: Antonio J.}
+  - {family-names: Sadrosadati, given-names: Mohammad}
+  - {family-names: Mutlu, given-names: Onur}
+preferred-citation:
+  type: article
+  title: "HE-PIM: Demystifying Homomorphic Operations on a Real-World Processing-in-Memory System"
+  authors: *authors
+  year: 2026
+  status: preprint
