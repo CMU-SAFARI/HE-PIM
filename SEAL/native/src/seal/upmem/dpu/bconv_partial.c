@@ -11,17 +11,20 @@
 #include <mram.h>
 #include <alloc.h>
 #include <barrier.h>
+#include "seal/upmem/support/kcycles.h"
 #include "seal/upmem/support/bconv_partial_context.h"
 #include "seal/upmem/support/cuintarithsmallmod.h"
 __host bconv_partial_context BCONV_P_CONTEXT;
 __host uint64_t BCP_MRAM_BYTES[NR_TASKLETS]; /* MRAM<->WRAM bytes moved by each tasklet */
 BARRIER_INIT(bp_bar, NR_TASKLETS);
+#define BCP_BS 64 /* coefficients per tasklet block (2 x 512 B of WRAM) */
 extern int bp_main(void);
 
 int main(void) { return bp_main(); }
 
 int bp_main()
 {
+    KCYC_BEGIN();
     unsigned int tid = me();
     if (tid == 0)
         mem_reset();
@@ -34,7 +37,7 @@ int bp_main()
     const uint64_t base_M = base_out + (uint64_t)K * N * sizeof(uint64_t);
     const uint64_t base_pj = base_M + (uint64_t)K * sizeof(uint64_t);
     const uint64_t base_crp = base_pj + (uint64_t)K * sizeof(uint64_t);
-    const uint32_t sh = BCONV_P_CONTEXT.shoup;
+    const uint32_t sh = HEPIM_HWMUL ? 0 : BCONV_P_CONTEXT.shoup;
     const uint64_t qhis = BCONV_P_CONTEXT.qiHatInv_shoup;
     const uint64_t base_ms = base_crp + (uint64_t)K * 24;
     uint64_t *Mcol = mem_alloc(K * 8), *pj = mem_alloc(K * 8), *crp = mem_alloc(K * 24), *Ms = mem_alloc(K * 8);
@@ -44,30 +47,38 @@ int bp_main()
     if (sh)
         mram_read((__mram_ptr void const *)base_ms, Ms, K * 8);
     uint64_t bytes = (uint64_t)K * 40 + (sh ? (uint64_t)K * 8 : 0);
-    for (uint32_t n = tid; n < N; n += NR_TASKLETS)
+    /* blocks of BCP_BS coefficients per tasklet: one DMA for the input block and one
+       per output modulus, instead of one 8-byte DMA per coefficient and output */
+    uint64_t *tb = mem_alloc(BCP_BS * 8), *ob = mem_alloc(BCP_BS * 8);
+    for (uint32_t n0 = tid * BCP_BS; n0 < N; n0 += NR_TASKLETS * BCP_BS)
     {
-        uint64_t x;
-        mram_read((__mram_ptr void const *)(base_x + (uint64_t)n * 8), &x, 8);
-        bytes += 8 + (uint64_t)K * 8;
+        const uint32_t nb = (N - n0 < BCP_BS) ? N - n0 : BCP_BS;
+        mram_read((__mram_ptr void const *)(base_x + (uint64_t)n0 * 8), tb, nb * 8);
+        bytes += (uint64_t)nb * 8 * (1 + K);
         if (sh)
+            for (uint32_t i = 0; i < nb; i++)
+                tb[i] = multiply_uint_mod_shoup(tb[i], qhi, qhis, qi);
+        else
+            for (uint32_t i = 0; i < nb; i++)
+                tb[i] = multiply_uint_mod(tb[i], qhi, qi, crq);
+        uint64_t o = base_out + (uint64_t)n0 * 8;
+        for (uint32_t j = 0; j < K; j++, o += (uint64_t)N * 8)
         {
-            /* Shoup: every multiplier here is a constant known in advance */
-            uint64_t t = multiply_uint_mod_shoup(x, qhi, qhis, qi);
-            for (uint32_t j = 0; j < K; j++)
+            const uint64_t mj = Mcol[j], p = pj[j];
+            if (sh)
             {
-                uint64_t v = multiply_uint_mod_shoup(t, Mcol[j], Ms[j], pj[j]);
-                mram_write(&v, (__mram_ptr void *)(base_out + ((uint64_t)j * N + n) * 8), 8);
+                const uint64_t msj = Ms[j];
+                for (uint32_t i = 0; i < nb; i++)
+                    ob[i] = multiply_uint_mod_shoup(tb[i], mj, msj, p);
             }
-            continue;
-        }
-        uint64_t t = multiply_uint_mod(x, qhi, qi, crq);
-        for (uint32_t j = 0; j < K; j++)
-        {
-            uint64_t v = multiply_uint_mod(t, Mcol[j], pj[j], &crp[3 * j]);
-            mram_write(&v, (__mram_ptr void *)(base_out + ((uint64_t)j * N + n) * 8), 8);
+            else
+                for (uint32_t i = 0; i < nb; i++)
+                    ob[i] = multiply_uint_mod(tb[i], mj, p, &crp[3 * j]);
+            mram_write(ob, (__mram_ptr void *)o, nb * 8);
         }
     }
     BCP_MRAM_BYTES[tid] = bytes;
     barrier_wait(&bp_bar);
+    KCYC_END();
     return 0;
 }

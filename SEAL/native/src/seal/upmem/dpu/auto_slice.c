@@ -13,6 +13,7 @@
 #include <mram.h>
 #include <alloc.h>
 #include <barrier.h>
+#include "seal/upmem/support/kcycles.h"
 #include "seal/upmem/support/auto_slice_context.h"
 
 __host auto_slice_context AUTOS_CTX;
@@ -21,6 +22,10 @@ BARRIER_INIT(as_barrier, NR_TASKLETS);
 
 #define BLK 128 /* output coefficients per block */
 #define WIN 2048 /* largest slice staged whole in WRAM (16 KB) */
+/* index into the staged slice; the DMA-free stand-in bounds it (its table is not read) */
+#ifndef AUTOS_IDX
+#define AUTOS_IDX(x) (x)
+#endif
 
 static __dma_aligned uint32_t g_t[NR_TASKLETS][BLK];
 static __dma_aligned uint64_t g_o[NR_TASKLETS][BLK];
@@ -28,6 +33,7 @@ static uint64_t *g_in;
 
 int main(void)
 {
+    KCYC_BEGIN();
     const unsigned tid = me();
     const uint32_t M = AUTOS_CTX.M;
     const uint64_t H = (uint64_t)DPU_MRAM_HEAP_POINTER;
@@ -56,7 +62,7 @@ int main(void)
             const uint32_t n = M - b < BLK ? M - b : BLK;
             mram_read((__mram_ptr void const *)(TT + (uint64_t)b * 4), t, n * 4);
             for (uint32_t r = 0; r < n; r++)
-                o[r] = g_in[t[r]];
+                o[r] = g_in[AUTOS_IDX(t[r])];
             mram_write(o, (__mram_ptr void *)(OUT + (uint64_t)b * 8), n * 8);
             bytes += n * 12;
         }
@@ -79,5 +85,7 @@ int main(void)
         }
     }
     AUTOS_MRAM_BYTES[tid] = bytes;
+    barrier_wait(&as_barrier);
+    KCYC_END();
     return 0;
 }

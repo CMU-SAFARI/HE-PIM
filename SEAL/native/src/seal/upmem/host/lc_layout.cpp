@@ -32,6 +32,7 @@ extern "C"
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <unistd.h>
 
 using namespace seal::util;
 
@@ -45,6 +46,29 @@ static const uint64_t KEYS = 16ull << 20, KEYS_END = 63ull << 20;
 static Stats g_stats;
 
 Stats &stats() { return g_stats; }
+
+/* copy categories (Stats::cat_*) */
+static int g_cat = CAT_STAGE, g_incat = CAT_STAGE;
+static uint64_t g_op_launches = 1; /* launches since op_start(); nonzero outside an operation */
+
+CatScope::CatScope(int c) : prev(g_cat) { g_cat = c; }
+
+CatScope::~CatScope() { g_cat = prev; }
+
+InCatScope::InCatScope(int c) : prev(g_incat) { g_incat = c; }
+
+InCatScope::~InCatScope() { g_incat = prev; }
+
+void op_start() { g_op_launches = 0; }
+
+static std::vector<uint64_t> g_scratch[SCR_N];
+
+uint64_t *scratch(int id, size_t words)
+{
+    if (g_scratch[id].size() < words)
+        g_scratch[id].resize(words);
+    return g_scratch[id].data();
+}
 
 static int g_enabled = -1;
 
@@ -241,7 +265,11 @@ void release()
 static void use(const char *name)
 {
     static const char *sfx = std::getenv("HEPIM_BIN_SUFFIX");
-    const std::string b = BIN + name + (sfx ? sfx : "");
+    std::string b = BIN + name + (sfx ? sfx : "");
+    /* a stand-in variant that does not exist for this kernel (e.g. the
+       automorphism has no modular multiplication) falls back to the kernel */
+    if (sfx && access(b.c_str(), R_OK) != 0)
+        b = BIN + name;
     if (P.loaded == b)
         return;
     double t0 = bench_now();
@@ -251,9 +279,19 @@ static void use(const char *name)
     g_stats.loads++;
 }
 
+static void charge(dpu_xfer_t dir, int cat, double ms, uint64_t bytes)
+{
+    int c = cat >= 0 ? cat : g_cat;
+    if (dir == DPU_XFER_TO_DPU && g_op_launches == 0 && c != CAT_KEY && c != CAT_TABLE)
+        c = CAT_INIT;
+    g_stats.cat_ms[c] += ms;
+    g_stats.cat_bytes[c] += bytes;
+    g_stats.cat_copies[c]++;
+}
+
 static void xfer(
     dpu_xfer_t dir, const std::vector<const void *> &p, uint64_t off, uint64_t bytes,
-    const char *sym = DPU_MRAM_HEAP_POINTER_NAME)
+    const char *sym = DPU_MRAM_HEAP_POINTER_NAME, int cat = -1)
 {
     double t0 = bench_now();
     dpu_set_t d;
@@ -264,17 +302,19 @@ static void xfer(
     g_stats.xfer_ms += t;
     g_stats.xfer_bytes += bytes * (uint64_t)p.size();
     g_xfer_ms += t;
+    charge(dir, cat, t, bytes * (uint64_t)p.size());
 }
 
 static void push(
-    const std::vector<const void *> &p, uint64_t off, uint64_t bytes, const char *sym = DPU_MRAM_HEAP_POINTER_NAME)
+    const std::vector<const void *> &p, uint64_t off, uint64_t bytes, const char *sym = DPU_MRAM_HEAP_POINTER_NAME,
+    int cat = -1)
 {
-    xfer(DPU_XFER_TO_DPU, p, off, bytes, sym);
+    xfer(DPU_XFER_TO_DPU, p, off, bytes, sym, cat);
 }
 
-static void pull(const std::vector<const void *> &p, uint64_t off, uint64_t bytes)
+static void pull(const std::vector<const void *> &p, uint64_t off, uint64_t bytes, int cat = -1)
 {
-    xfer(DPU_XFER_FROM_DPU, p, off, bytes);
+    xfer(DPU_XFER_FROM_DPU, p, off, bytes, DPU_MRAM_HEAP_POINTER_NAME, cat);
 }
 
 static void bcast(const char *sym, uint64_t off, const void *p, uint64_t bytes)
@@ -284,15 +324,98 @@ static void bcast(const char *sym, uint64_t off, const void *p, uint64_t bytes)
     double t = bench_now() - t0;
     g_stats.xfer_ms += t;
     g_xfer_ms += t;
+    charge(DPU_XFER_TO_DPU, -1, t, bytes * (uint64_t)P.n);
 }
+
+static std::map<std::string, std::pair<double, uint64_t>> g_ktime;
+
+const std::map<std::string, std::pair<double, uint64_t>> &kernel_times() { return g_ktime; }
 
 static void launch()
 {
     double t0 = bench_now();
     DPU_ASSERT(dpu_launch(P.set, DPU_SYNCHRONOUS));
     double t = bench_now() - t0;
+    {
+        auto &kt = g_ktime[P.loaded.substr(P.loaded.rfind('/') + 1)];
+        kt.first += t;
+        kt.second++;
+    }
+    static const bool count_cyc = std::getenv("HEPIM_COUNT_CYCLES") != nullptr;
+    if (count_cyc && P.loaded.find("upmem_empty") == std::string::npos)
+    {
+        /* kernel body cycles of every DPU, one parallel transfer */
+        const double r0 = bench_now();
+        static std::vector<uint64_t> cyc;
+        cyc.assign(P.n, 0);
+        dpu_set_t d;
+        uint32_t i;
+        DPU_FOREACH(P.set, d, i) DPU_ASSERT(dpu_prepare_xfer(d, &cyc[i]));
+        DPU_ASSERT(dpu_push_xfer(P.set, DPU_XFER_FROM_DPU, "HEPIM_CYC", 0, sizeof(uint64_t), DPU_XFER_DEFAULT));
+        uint64_t mx = 0;
+        double sum = 0;
+        for (uint64_t c : cyc)
+        {
+            mx = std::max(mx, c);
+            sum += (double)c;
+        }
+        g_stats.body_ms += (double)mx / 350e3;
+        g_stats.body_mean_ms += sum / P.n / 350e3;
+        g_stats.cyc_read_ms += bench_now() - r0;
+    }
     g_stats.dpu_ms += t;
     g_dpu_ms += t;
+    g_stats.launches++;
+    g_op_launches++;
+    static const bool count_ops = std::getenv("HEPIM_COUNT_OPS") != nullptr;
+    if (count_ops && P.loaded.size() > 4 && P.loaded.compare(P.loaded.size() - 4, 4, "_cnt") == 0)
+    {
+        /* the _cnt kernels count per tasklet and never clear: read, then zero */
+        uint64_t m[NR_TASKLETS], a[NR_TASKLETS];
+        static const std::vector<uint64_t> zero(NR_TASKLETS, 0);
+        dpu_set_t d;
+        uint32_t i;
+        DPU_FOREACH(P.set, d, i)
+        {
+            if (dpu_copy_from(d, "HEPIM_MULCNT", 0, m, sizeof(m)) != DPU_OK ||
+                dpu_copy_from(d, "HEPIM_ADDCNT", 0, a, sizeof(a)) != DPU_OK)
+                break;
+            uint64_t sm = 0, sa = 0;
+            for (uint32_t k = 0; k < NR_TASKLETS; k++)
+            {
+                sm += m[k];
+                sa += a[k];
+            }
+            g_stats.mul_ops += sm;
+            g_stats.add_ops += sa;
+            g_stats.mul_ops_max = std::max(g_stats.mul_ops_max, sm);
+            g_stats.add_ops_max = std::max(g_stats.add_ops_max, sa);
+        }
+        dpu_broadcast_to(P.set, "HEPIM_MULCNT", 0, zero.data(), sizeof(m), DPU_XFER_DEFAULT);
+        dpu_broadcast_to(P.set, "HEPIM_ADDCNT", 0, zero.data(), sizeof(a), DPU_XFER_DEFAULT);
+    }
+    if (P.loaded.find("_prof") != std::string::npos)
+    {
+        /* profiling kernels: DPU-wide instruction or cycle counter of DPU 0 */
+        uint64_t v = 0;
+        dpu_set_t d0;
+        DPU_FOREACH(P.set, d0)
+        {
+            dpu_copy_from(d0, "NTB_PERF", 0, &v, sizeof(v));
+            break;
+        }
+        uint64_t ph[8] = {};
+        DPU_FOREACH(P.set, d0)
+        {
+            dpu_copy_from(d0, "NTB_PH", 0, ph, sizeof(ph));
+            break;
+        }
+        fprintf(
+            stderr, "[perf] %s %llu %.3f ph %llu %llu %llu %llu %llu %llu %llu %llu\n", P.loaded.c_str(),
+            (unsigned long long)v, t, (unsigned long long)ph[0], (unsigned long long)ph[1], (unsigned long long)ph[2],
+            (unsigned long long)ph[3], (unsigned long long)ph[4], (unsigned long long)ph[5], (unsigned long long)ph[6],
+            (unsigned long long)ph[7]);
+    }
     static const bool count = std::getenv("HEPIM_COUNT_MRAM") != nullptr;
     if (count)
     {
@@ -322,6 +445,26 @@ static void launch()
             }
         }
     }
+}
+
+double launch_overhead_ms(int reps, double *p10, double *p90)
+{
+    if (!P.have || reps <= 0)
+        return 0;
+    use("upmem_empty");
+    std::vector<double> t(reps);
+    for (int r = 0; r < reps; r++)
+    {
+        double t0 = bench_now();
+        DPU_ASSERT(dpu_launch(P.set, DPU_SYNCHRONOUS));
+        t[r] = bench_now() - t0;
+    }
+    std::sort(t.begin(), t.end());
+    if (p10)
+        *p10 = t[reps / 10];
+    if (p90)
+        *p90 = t[std::min(reps - 1, reps * 9 / 10)];
+    return t[reps / 2];
 }
 
 /* zero source of `words` words, and a private sink of `words` words per DPU */
@@ -467,7 +610,9 @@ static const std::vector<uint32_t> &bitrev_table(size_t N)
     return v;
 }
 
-void ntt(const std::vector<uint64_t *> &polys, const std::vector<const NTTTables *> &tabs, bool inverse, size_t hint)
+void ntt(
+    const std::vector<uint64_t *> &polys, const std::vector<const NTTTables *> &tabs, bool inverse, size_t hint,
+    const std::vector<const uint64_t *> *src)
 {
     const size_t J = polys.size();
     if (!J)
@@ -482,6 +627,11 @@ void ntt(const std::vector<uint64_t *> &polys, const std::vector<const NTTTables
     const uint32_t ca = C / k, rb = R / k, n = P.n, G = P.G;
     const size_t E = N / k;
     const uint64_t Z = 2ull * E * 8;
+    /* polynomials per DPU: two, or one when the batch has no more polynomials than limb
+       groups (e.g. the 24-limb INTT of ModUp, or the 2-polynomial INTT of ModDown), which
+       halves the work of every DPU; the tables keep their two-slot layout */
+    const uint32_t ppd = J <= G ? 1 : 2;
+    const uint64_t ZX = ppd * E * 8;
     /* one table set: data tables, then (with Shoup) their Shoup factors; several
        sets stay resident so that alternating bases (e.g. Q and P in ModUp) do not
        re-send them */
@@ -515,10 +665,14 @@ void ntt(const std::vector<uint64_t *> &polys, const std::vector<const NTTTables
     };
     const std::vector<const NT *> nts = get_nts(tabs, R, C);
     const std::vector<uint32_t> &br = bitrev_table(N);
+    /* the kernel's forward row NTT (DIF) leaves each row bit-reversed and its inverse row
+       NTT (DIT) takes bit-reversed rows: the copy loops below read or place rows through
+       brR / brC instead of the kernel permuting them */
+    const std::vector<uint32_t> &brR = bitrev_table(R), &brC = bitrev_table(C);
 
     auto one = [&](uint32_t op, uint32_t rows, uint32_t m, uint64_t tw, uint64_t w, uint64_t tws, uint64_t ws) {
         ntt_batch_context c{};
-        c.limbs = 2;
+        c.limbs = ppd;
         c.nsteps = 1 | (sh_on ? (1u << 16) : 0u);
         c.off_q = OQ;
         c.off_cr = OCR;
@@ -546,17 +700,22 @@ void ntt(const std::vector<uint64_t *> &polys, const std::vector<const NTTTables
     }
     g_stats.host_ms += bench_now() - h0;
 
-    for (size_t r0 = 0; r0 < J; r0 += 2 * (size_t)G)
+    for (size_t r0 = 0; r0 < J; r0 += ppd * (size_t)G)
     {
         double t0 = bench_now();
         auto job = [&](uint32_t d, int pp) -> long {
-            size_t j = r0 + 2 * (size_t)(d / k) + pp;
+            if (pp >= (int)ppd)
+                return -1;
+            size_t j = r0 + ppd * (size_t)(d / k) + pp;
             return j < J ? (long)j : -1;
         };
         /* twiddle tables for this modulus assignment, unless already resident */
         std::vector<const void *> tag(2 * (size_t)G);
         for (size_t x = 0; x < tag.size(); x++)
-            tag[x] = nts[(r0 + x < J) ? r0 + x : r0];
+        {
+            const size_t g = x / 2, pp = x % 2, jj = r0 + ppd * g + pp;
+            tag[x] = nts[(pp < ppd && jj < J) ? jj : r0];
+        }
         use("upmem_ntt_batch");
         if (P.tab_epoch != P.epoch || P.tab_set_bytes != set_bytes)
         {
@@ -652,6 +811,7 @@ void ntt(const std::vector<uint64_t *> &polys, const std::vector<const NTTTables
                     p[d] = v.data() + (size_t)d * stride;
                 return p;
             };
+            CatScope cs(CAT_TABLE);
             push(ptrs(ta, 2 * E), TWA, Z);
             push(ptrs(tb, 2 * E), TWB, Z);
             push(ptrs(tai, 2 * E), TWAi, Z);
@@ -683,13 +843,13 @@ void ntt(const std::vector<uint64_t *> &polys, const std::vector<const NTTTables
                 for (uint32_t db = 0; db < k; db++)
                 {
                     uint64_t *o = B + (size_t)(g * k + db) * 2 * E;
-                    for (int pp = 0; pp < 2; pp++)
+                    for (int pp = 0; pp < (int)ppd; pp++)
                         for (uint32_t rl = 0; rl < rb; rl++)
                         {
                             const uint32_t kr = db * rb + rl;
                             for (uint32_t c = 0; c < C; c++)
                                 o[pp * E + (size_t)rl * C + c] =
-                                    A[(size_t)(g * k + c / ca) * 2 * E + pp * E + (size_t)(c % ca) * R + kr];
+                                    A[(size_t)(g * k + c / ca) * 2 * E + pp * E + (size_t)(c % ca) * R + brR[kr]];
                         }
                 }
         };
@@ -699,17 +859,17 @@ void ntt(const std::vector<uint64_t *> &polys, const std::vector<const NTTTables
                 for (uint32_t da = 0; da < k; da++)
                 {
                     uint64_t *o = A + (size_t)(g * k + da) * 2 * E;
-                    for (int pp = 0; pp < 2; pp++)
+                    for (int pp = 0; pp < (int)ppd; pp++)
                         for (uint32_t cl = 0; cl < ca; cl++)
                         {
                             const uint32_t c = da * ca + cl;
                             for (uint32_t r = 0; r < R; r++)
-                                o[pp * E + (size_t)cl * R + r] =
+                                o[pp * E + (size_t)cl * R + brR[r]] =
                                     B[(size_t)(g * k + r / rb) * 2 * E + pp * E + (size_t)(r % rb) * C + c];
                         }
                 }
         };
-        double th = 0;
+        double th = 0, ti = 0; /* host time of this round, and of its transpose */
         if (!inverse)
         {
             double s0 = bench_now();
@@ -723,30 +883,33 @@ void ntt(const std::vector<uint64_t *> &polys, const std::vector<const NTTTables
                     const long j = job(d, pp);
                     if (j < 0)
                     {
-                        std::memset(o, 0, E * 8);
+                        if (pp < (int)ppd)
+                            std::memset(o, 0, E * 8);
                         continue;
                     }
-                    const uint64_t *x = polys[j];
+                    const uint64_t *x = src ? (*src)[j] : polys[j];
                     for (uint32_t cl = 0; cl < ca; cl++)
                         for (uint32_t r = 0; r < R; r++)
                             o[(size_t)cl * R + r] = x[(size_t)C * r + blk * ca + cl];
                 }
             }
             th += bench_now() - s0;
-            push(pa, 0, Z);
+            push(pa, 0, ZX, DPU_MRAM_HEAP_POINTER_NAME, g_incat);
             bcast("NTB_CTX", 0, &fA, sizeof(fA));
             launch();
             double x0 = bench_now();
-            pull(pa, 0, Z);
+            pull(pa, 0, ZX, CAT_INTRA);
             s0 = bench_now();
             a2b();
             th += bench_now() - s0;
-            push(pb, 0, Z);
+            ti += bench_now() - s0;
+            g_stats.rearr_intra_ms += bench_now() - s0;
+            push(pb, 0, ZX, DPU_MRAM_HEAP_POINTER_NAME, CAT_INTRA);
             g_stats.xchg_ms += bench_now() - x0;
-            g_stats.xchg_bytes += (uint64_t)n * Z;
+            g_stats.xchg_bytes += (uint64_t)n * ZX;
             bcast("NTB_CTX", 0, &fB, sizeof(fB));
             launch();
-            pull(pb, 0, Z);
+            pull(pb, 0, ZX);
             s0 = bench_now();
 #pragma omp parallel for
             for (uint32_t d = 0; d < n; d++)
@@ -761,7 +924,7 @@ void ntt(const std::vector<uint64_t *> &polys, const std::vector<const NTTTables
                     uint64_t *X = polys[j];
                     for (uint32_t rl = 0; rl < rb; rl++)
                         for (uint32_t kc = 0; kc < C; kc++)
-                            X[br[blk * rb + rl + (size_t)R * kc]] = o[(size_t)rl * C + kc];
+                            X[br[blk * rb + rl + (size_t)R * kc]] = o[(size_t)rl * C + brC[kc]];
                 }
             }
             th += bench_now() - s0;
@@ -779,30 +942,33 @@ void ntt(const std::vector<uint64_t *> &polys, const std::vector<const NTTTables
                     const long j = job(d, pp);
                     if (j < 0)
                     {
-                        std::memset(o, 0, E * 8);
+                        if (pp < (int)ppd)
+                            std::memset(o, 0, E * 8);
                         continue;
                     }
-                    const uint64_t *X = polys[j];
+                    const uint64_t *X = src ? (*src)[j] : polys[j];
                     for (uint32_t rl = 0; rl < rb; rl++)
                         for (uint32_t kc = 0; kc < C; kc++)
-                            o[(size_t)rl * C + kc] = X[br[blk * rb + rl + (size_t)R * kc]];
+                            o[(size_t)rl * C + brC[kc]] = X[br[blk * rb + rl + (size_t)R * kc]];
                 }
             }
             th += bench_now() - s0;
-            push(pb, 0, Z);
+            push(pb, 0, ZX, DPU_MRAM_HEAP_POINTER_NAME, g_incat);
             bcast("NTB_CTX", 0, &iB, sizeof(iB));
             launch();
             double x0 = bench_now();
-            pull(pb, 0, Z);
+            pull(pb, 0, ZX, CAT_INTRA);
             s0 = bench_now();
             b2a();
             th += bench_now() - s0;
-            push(pa, 0, Z);
+            ti += bench_now() - s0;
+            g_stats.rearr_intra_ms += bench_now() - s0;
+            push(pa, 0, ZX, DPU_MRAM_HEAP_POINTER_NAME, CAT_INTRA);
             g_stats.xchg_ms += bench_now() - x0;
-            g_stats.xchg_bytes += (uint64_t)n * Z;
+            g_stats.xchg_bytes += (uint64_t)n * ZX;
             bcast("NTB_CTX", 0, &iA, sizeof(iA));
             launch();
-            pull(pa, 0, Z);
+            pull(pa, 0, ZX);
             s0 = bench_now();
 #pragma omp parallel for
             for (uint32_t d = 0; d < n; d++)
@@ -823,6 +989,7 @@ void ntt(const std::vector<uint64_t *> &polys, const std::vector<const NTTTables
             th += bench_now() - s0;
         }
         g_stats.host_ms += (t1 - t0) + th;
+        g_stats.rearr_stage_ms += th - ti;
     }
 }
 
@@ -961,8 +1128,8 @@ void ew(int mode, const std::vector<Row> &rows, size_t N, size_t hint)
                 }
             }
             push(dptr(tb, (size_t)R * 6), T, 48 * R);
-            push(dptr(s0, W), 0, RS);
-            push(dptr(s1, W), RS, RS);
+            push(dptr(s0, W), 0, RS, DPU_MRAM_HEAP_POINTER_NAME, g_incat);
+            push(dptr(s1, W), RS, RS, DPU_MRAM_HEAP_POINTER_NAME, g_incat);
             if (needb0)
                 push(dptr(s2, W), 2 * RS, RS);
             if (b1slot)
@@ -983,9 +1150,9 @@ void ew(int mode, const std::vector<Row> &rows, size_t N, size_t hint)
                         continue;
                     const Row &w = rows[r];
                     if (w.a0)
-                        std::memcpy(w.a0 + off, slot(s0, d, j), S);
+                        std::memcpy((w.d0 ? w.d0 : w.a0) + off, slot(s0, d, j), S);
                     if (w.a1)
-                        std::memcpy(w.a1 + off, slot(s1, d, j), S);
+                        std::memcpy((w.d1 ? w.d1 : w.a1) + off, slot(s1, d, j), S);
                     if (mode == EW_CMUL3 && w.o2)
                         std::memcpy(w.o2 + off, slot(s2, d, j), S);
                 }
@@ -1006,8 +1173,8 @@ void ew(int mode, const std::vector<Row> &rows, size_t N, size_t hint)
             b1[d] = (w && w->b1) ? (const void *)(w->b1 + off) : z;
             if (mode == EW_PMUL && c.shoup)
                 b1[d] = (w && bs[r]) ? (const void *)(bs[r] + off) : z;
-            o0[d] = (w && w->a0) ? (const void *)(w->a0 + off) : sink(d, M);
-            o1[d] = (w && w->a1) ? (const void *)(w->a1 + off) : sink(d, M);
+            o0[d] = (w && w->a0) ? (const void *)((w->d0 ? w->d0 : w->a0) + off) : sink(d, M);
+            o1[d] = (w && w->a1) ? (const void *)((w->d1 ? w->d1 : w->a1) + off) : sink(d, M);
             o2[d] = (w && w->o2) ? (const void *)(w->o2 + off) : sink(d, M);
         }
         std::vector<uint64_t> tab = row_tables(rows, r0);
@@ -1015,8 +1182,8 @@ void ew(int mode, const std::vector<Row> &rows, size_t N, size_t hint)
         for (uint32_t d = 0; d < n; d++)
             pt[d] = &tab[(size_t)d * 6];
         push(pt, 4 * S, 48);
-        push(a0, 0, S);
-        push(a1, S, S);
+        push(a0, 0, S, DPU_MRAM_HEAP_POINTER_NAME, g_incat);
+        push(a1, S, S, DPU_MRAM_HEAP_POINTER_NAME, g_incat);
         if (needb0)
             push(b0, 2 * S, S);
         if (needb1 || (mode == EW_PMUL && c.shoup))
@@ -1075,7 +1242,7 @@ void accumulate(const std::vector<Row> &out, const std::vector<std::vector<Row>>
         std::vector<const void *> pt(n);
         for (uint32_t d = 0; d < n; d++)
             pt[d] = &tab[(size_t)d * 6];
-        push(pt, 4 * S, 48);
+        push(pt, 4 * S, 48, DPU_MRAM_HEAP_POINTER_NAME, CAT_STAGE);
         bcast("EW_CTX", 0, &c, sizeof(c));
         for (size_t t = 0; t < terms.size(); t++)
         {
@@ -1100,8 +1267,8 @@ void accumulate(const std::vector<Row> &out, const std::vector<std::vector<Row>>
             o0[d] = (w && w->a0) ? (const void *)(w->a0 + off) : sink(d, M);
             o1[d] = (w && w->a1) ? (const void *)(w->a1 + off) : sink(d, M);
         }
-        pull(o0, 0, S);
-        pull(o1, S, S);
+        pull(o0, 0, S, CAT_STAGE);
+        pull(o1, S, S, CAT_STAGE);
     }
 }
 
@@ -1134,15 +1301,15 @@ void divide_last(
     ew(EW_ADD, rows, N, hint);
     /* t[c][i] = NTT_i((last[c] mod q_i) - (q_last/2 mod q_i)) */
     double h0 = bench_now();
-    std::vector<uint64_t> t(C * I * N), hq(I * N);
+    uint64_t *t = scratch(SCR_DIV_T, C * I * N), *hq = scratch(SCR_DIV_HQ, I * N);
+    g_stats.rearr_buf_ms += bench_now() - h0;
+    /* T(c, i) receives last[c] reduced mod q_i: the reduction and the subtraction below read
+       last[c] directly and write T(c, i), so the host makes no copies of the last limb */
     auto T = [&](size_t c, size_t i) {
-        return t.data() + (c * I + i) * N;
+        return t + (c * I + i) * N;
     };
-#pragma omp parallel for
-    for (size_t x = 0; x < C * I; x++)
-        std::memcpy(T(x / I, x % I), last[x / I], N * 8);
     for (size_t i = 0; i < I; i++)
-        std::fill(hq.data() + i * N, hq.data() + (i + 1) * N, half % tabs[i]->modulus().value());
+        std::fill(hq + i * N, hq + (i + 1) * N, half % tabs[i]->modulus().value());
     g_stats.host_ms += bench_now() - h0;
     std::vector<Row> red, sub, dif, mul, acc;
     for (size_t i = 0; i < I; i++)
@@ -1150,13 +1317,21 @@ void divide_last(
         {
             const bool two = c + 1 < C;
             Row w;
-            w.a0 = T(c, i);
-            w.a1 = two ? T(c + 1, i) : nullptr;
             w.q = &tabs[i]->modulus();
             w.s = 1;
-            if (ql.value() > w.q->value())
+            const bool reduce = ql.value() > w.q->value();
+            w.a0 = last[c];
+            w.a1 = two ? last[c + 1] : nullptr;
+            w.d0 = T(c, i);
+            w.d1 = two ? T(c + 1, i) : nullptr;
+            if (reduce)
+            {
                 red.push_back(w);
-            w.b0 = w.b1 = hq.data() + i * N;
+                w.a0 = T(c, i);
+                w.a1 = two ? T(c + 1, i) : nullptr;
+                w.d0 = w.d1 = nullptr; /* the subtraction runs in place */
+            }
+            w.b0 = w.b1 = hq + i * N;
             sub.push_back(w);
             Row d;
             d.a0 = limbs[c][i];
@@ -1179,7 +1354,11 @@ void divide_last(
             }
         }
     ew(EW_SMUL, red, N, hint); /* reduction mod q_i (multiplication by 1) */
-    ew(EW_SUB, sub, N, hint);
+    {
+        /* first push of the copies of the last limb to the DPUs of every other limb */
+        InCatScope ic(CAT_CROSS);
+        ew(EW_SUB, sub, N, hint);
+    }
     std::vector<uint64_t *> tp(C * I);
     std::vector<const NTTTables *> tt(C * I);
     for (size_t x = 0; x < C * I; x++)
@@ -1491,8 +1670,11 @@ void bconv(
     ensure(k, hint);
     const uint32_t n = P.n, G = P.G;
     const uint64_t bout = Ms * 8, bM = bout + K * Ms * 8, bpj = bM + K * 8, bcr = bpj + K * 8;
-    std::fill(out, out + K * N, 0);
-    std::vector<uint64_t> part((size_t)n * K * Ms);
+    const double b0 = bench_now();
+    if (L > G)
+        std::fill(out, out + K * N, 0); /* later rounds add into out */
+    uint64_t *part = scratch(SCR_BC_PART, (size_t)n * K * Ms); /* fully written by the pull */
+    g_stats.rearr_buf_ms += bench_now() - b0;
     const uint64_t *z = zeros(Ms);
     for (size_t r0 = 0; r0 < L; r0 += G)
     {
@@ -1531,13 +1713,13 @@ void bconv(
         bcast(DPU_MRAM_HEAP_POINTER_NAME, bpj, pj.data(), K * 8);
         bcast(DPU_MRAM_HEAP_POINTER_NAME, bcr, crp.data(), 3 * K * 8);
         launch();
-        pull(pp, bout, K * Ms * 8);
+        pull(pp, bout, K * Ms * 8, CAT_CROSS);
         double h0 = bench_now();
         const size_t gv = std::min<size_t>(G, L - r0);
         if (!host_assist())
         {
             /* the partial sums of the gv input limbs are added on the DPUs */
-            std::vector<uint64_t> full((size_t)gv * K * N);
+            uint64_t *full = scratch(SCR_BC_FULL, (size_t)gv * K * N);
 #pragma omp parallel for collapse(2)
             for (size_t g = 0; g < gv; g++)
                 for (size_t j = 0; j < K; j++)
@@ -1545,6 +1727,7 @@ void bconv(
                         std::memcpy(
                             &full[(g * K + j) * N + (size_t)s * Ms], &part[((size_t)(g * k + s) * K + j) * Ms], Ms * 8);
             g_stats.host_ms += bench_now() - h0;
+            g_stats.rearr_cross_ms += bench_now() - h0;
             std::vector<Row> outr(K);
             std::vector<std::vector<Row>> terms;
             for (size_t j = 0; j < K; j++)
@@ -1570,7 +1753,10 @@ void bconv(
                     terms.back()[j].q = &obase[j];
                 }
             }
-            accumulate(outr, terms, N, hint);
+            {
+                CatScope cs(CAT_CROSS); /* the partial sums travel to the DPUs of their output limb */
+                accumulate(outr, terms, N, hint);
+            }
             continue;
         }
 #pragma omp parallel for collapse(2)
@@ -1603,13 +1789,15 @@ KsOperand::KsOperand(size_t rns_, size_t decomp_, size_t N_, size_t hint) : rns(
     if (!k)
         throw std::invalid_argument("lc::KsOperand: degree not supported by the split layout");
     M = N / k;
-    buf.resize(rns * k * decomp * M);
+    const double b0 = bench_now();
+    buf = scratch(SCR_KSOP, rns * k * decomp * M); /* every slice is written by scatter */
+    g_stats.rearr_stage_ms += bench_now() - b0;
 }
 
 void KsOperand::scatter(size_t I, size_t J, const uint64_t *full)
 {
     for (size_t s = 0; s < k; s++)
-        std::memcpy(buf.data() + ((I * k + s) * decomp + J) * M, full + s * M, M * 8);
+        std::memcpy(buf + ((I * k + s) * decomp + J) * M, full + s * M, M * 8);
 }
 
 static uint64_t mix(uint64_t h, uint64_t v) { return (h ^ v) * 0x100000001b3ull + (h >> 29); }
@@ -1683,10 +1871,11 @@ void ksmul(
                     }
             }
             g_stats.host_ms += bench_now() - h0;
+            g_stats.key_host_ms += bench_now() - h0;
             std::vector<const void *> pk(n);
             for (uint32_t d = 0; d < n; d++)
                 pk[d] = &kb[(size_t)d * 4 * decomp * M];
-            push(pk, off, SLOT);
+            push(pk, off, SLOT, DPU_MRAM_HEAP_POINTER_NAME, CAT_KEY);
             if (resident)
             {
                 P.key_top += SLOT;
@@ -1772,7 +1961,7 @@ void automorph(const uint64_t *in, uint64_t *out, const uint32_t *T, size_t N, s
         std::vector<const void *> pt(n);
         for (uint32_t d = 0; d < n; d++)
             pt[d] = loc.data() + (size_t)(d % k) * M;
-        push(pt, AUTO_TAB, TS);
+        push(pt, AUTO_TAB, TS, DPU_MRAM_HEAP_POINTER_NAME, CAT_TABLE);
         tagT.assign(T, T + N);
         tag_epoch = P.epoch;
         tag_k = k;
@@ -1793,9 +1982,10 @@ void automorph(const uint64_t *in, uint64_t *out, const uint32_t *T, size_t N, s
             a[d] = r < L ? (const void *)(in + r * N + s * M) : (const void *)z;
             o[d] = r < L ? (const void *)(out + r * N + (size_t)dst[s] * M) : (const void *)sink(d, M);
         }
-        push(a, 0, S);
+        push(a, 0, S, DPU_MRAM_HEAP_POINTER_NAME, g_incat);
         launch();
         pull(o, S, S);
+        g_stats.route_bytes += (uint64_t)std::min<size_t>(G, L - r0) * k * S;
     }
 }
 

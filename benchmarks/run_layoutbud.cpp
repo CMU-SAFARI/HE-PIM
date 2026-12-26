@@ -60,6 +60,7 @@ extern "C"
 #include <string>
 #include <tuple>
 #include <vector>
+#include <unistd.h>
 
 using namespace std;
 using namespace seal;
@@ -100,9 +101,48 @@ struct St
 {
     double xfer = 0, dpu = 0, xchg = 0;
     uint64_t launches = 0, table_pushes = 0, key_pushes = 0, key_hits = 0, xfer_bytes = 0;
+    /* Section VII: every copy charged to one category (time, bytes summed over DPUs):
+       CAT_STAGE operands and results, CAT_TRANS the NTT transpose (within a limb),
+       CAT_REPL limb copies between limbs (ModUp digits, ModDown last limb, BConv
+       partial sums), CAT_KEYTAB keys and tables; plus the CPU rearrangement of the
+       transposes and replications, and the automorphism slice routing done by the pull */
+    double cat_ms[4] = {};
+    uint64_t cat_b[4] = {};
+    double r_trans = 0, r_repl = 0;
+    uint64_t route_b = 0;
+    double cyc_read = 0; /* HEPIM_COUNT_CYCLES=1: host time reading the kernel cycle counters (excluded) */
 };
 
 static St S;
+
+enum
+{
+    CAT_STAGE = 0,
+    CAT_TRANS,
+    CAT_REPL,
+    CAT_KEYTAB
+};
+
+static int g_cat = CAT_STAGE, g_incat = CAT_STAGE;
+
+struct CatScope
+{
+    int prev;
+
+    explicit CatScope(int c) : prev(g_cat) { g_cat = c; }
+
+    ~CatScope() { g_cat = prev; }
+};
+
+struct InCatScope
+{
+    int prev;
+
+    explicit InCatScope(int c) : prev(g_incat) { g_incat = c; }
+
+    ~InCatScope() { g_incat = prev; }
+};
+
 static bool g_skip_ntt = false;
 
 static bool use_shoup()
@@ -187,7 +227,12 @@ static void set_layout(uint32_t k, uint32_t G)
 
 static void use(const char *name)
 {
-    const string b = BIN + name;
+    /* HEPIM_BIN_SUFFIX selects stand-in kernels (e.g. _fast, the hardware-multiplier
+       stand-in); kernels without that variant (no modular multiplication) keep their own */
+    static const char *sfx = getenv("HEPIM_BIN_SUFFIX");
+    string b = BIN + name + (sfx ? sfx : "");
+    if (sfx && access(b.c_str(), R_OK) != 0)
+        b = BIN + name;
     if (P.loaded == b)
         return;
     DPU_ASSERT(dpu_load(P.set, b.c_str(), NULL));
@@ -196,41 +241,69 @@ static void use(const char *name)
 
 static void xfer(
     dpu_xfer_t dir, const vector<const void *> &p, uint64_t off, uint64_t bytes,
-    const char *sym = DPU_MRAM_HEAP_POINTER_NAME)
+    const char *sym = DPU_MRAM_HEAP_POINTER_NAME, int cat = -1)
 {
     const double t0 = now_ms();
     dpu_set_t d;
     uint32_t i;
     DPU_FOREACH(P.set, d, i) DPU_ASSERT(dpu_prepare_xfer(d, const_cast<void *>(p[i])));
     DPU_ASSERT(dpu_push_xfer(P.set, dir, sym, off, bytes, DPU_XFER_DEFAULT));
-    S.xfer += now_ms() - t0;
+    const double t = now_ms() - t0;
+    S.xfer += t;
     S.xfer_bytes += bytes * (uint64_t)p.size();
+    const int c = cat >= 0 ? cat : g_cat;
+    S.cat_ms[c] += t;
+    S.cat_b[c] += bytes * (uint64_t)p.size();
 }
 
 static void push(
-    const vector<const void *> &p, uint64_t off, uint64_t bytes, const char *sym = DPU_MRAM_HEAP_POINTER_NAME)
+    const vector<const void *> &p, uint64_t off, uint64_t bytes, const char *sym = DPU_MRAM_HEAP_POINTER_NAME,
+    int cat = -1)
 {
-    xfer(DPU_XFER_TO_DPU, p, off, bytes, sym);
+    xfer(DPU_XFER_TO_DPU, p, off, bytes, sym, cat);
 }
 
-static void pull(const vector<const void *> &p, uint64_t off, uint64_t bytes)
+static void pull(const vector<const void *> &p, uint64_t off, uint64_t bytes, int cat = -1)
 {
-    xfer(DPU_XFER_FROM_DPU, p, off, bytes);
+    xfer(DPU_XFER_FROM_DPU, p, off, bytes, DPU_MRAM_HEAP_POINTER_NAME, cat);
 }
 
 static void bcast(const char *sym, uint64_t off, const void *p, uint64_t bytes)
 {
     const double t0 = now_ms();
     DPU_ASSERT(dpu_broadcast_to(P.set, sym, off, p, bytes, DPU_XFER_DEFAULT));
-    S.xfer += now_ms() - t0;
+    const double t = now_ms() - t0;
+    S.xfer += t;
+    S.cat_ms[CAT_STAGE] += t;
+    S.cat_b[CAT_STAGE] += bytes * (uint64_t)P.n;
 }
 
 static void launch()
 {
     const double t0 = now_ms();
     DPU_ASSERT(dpu_launch(P.set, DPU_SYNCHRONOUS));
-    S.dpu += now_ms() - t0;
+    const double wall = now_ms() - t0;
     S.launches++;
+    static const bool count_cyc = getenv("HEPIM_COUNT_CYCLES") != nullptr;
+    if (!count_cyc)
+    {
+        S.dpu += wall;
+        return;
+    }
+    /* DPU computation measured on the DPUs: the kernel body of the slowest DPU
+       (support/kcycles.h); boot and host synchronization stay in the host time */
+    const double r0 = now_ms();
+    static vector<uint64_t> cyc;
+    cyc.assign(P.n, 0);
+    dpu_set_t d;
+    uint32_t i;
+    DPU_FOREACH(P.set, d, i) DPU_ASSERT(dpu_prepare_xfer(d, &cyc[i]));
+    DPU_ASSERT(dpu_push_xfer(P.set, DPU_XFER_FROM_DPU, "HEPIM_CYC", 0, sizeof(uint64_t), DPU_XFER_DEFAULT));
+    uint64_t mx = 0;
+    for (uint64_t c : cyc)
+        mx = std::max(mx, c);
+    S.dpu += (double)mx / 350e3;
+    S.cyc_read += now_ms() - r0;
 }
 
 static const uint64_t *zeros(size_t words)
@@ -559,6 +632,7 @@ static void ntt(const vector<uint64_t *> &polys, const vector<const NTTTables *>
                     qc.at(d)[T + 3 * t + y] = x.cr[y];
             }
         }
+        CatScope cs(CAT_KEYTAB);
         push(ta.ptrs(n), m.TWA, m.Z);
         push(tb.ptrs(n), m.TWB, m.Z);
         push(tai.ptrs(n), m.TWAi, m.Z);
@@ -671,7 +745,7 @@ static void ntt(const vector<uint64_t *> &polys, const vector<const NTTTables *>
                 c.step[0] = step(NTB_ROWS_PRE, C, R, D0, 0, m.TWA, m.WA, m.sTWA, m.sWA);
                 c.step[1] = step(NTB_TRANSPOSE, C, R, D0, D1, 0, 0, 0, 0);
                 c.step[2] = step(NTB_ROWS_PRE, R, C, D1, 0, m.TWB, m.WB, m.sTWB, m.sWB);
-                push(A.ptrs(n), D0, (uint64_t)Rn * E * 8);
+                push(A.ptrs(n), D0, (uint64_t)Rn * E * 8, DPU_MRAM_HEAP_POINTER_NAME, g_incat);
                 bcast("NTB_CTX", 0, &c, sizeof(c));
                 launch();
                 pull(B.ptrs(n), D1, (uint64_t)Rn * E * 8);
@@ -681,7 +755,7 @@ static void ntt(const vector<uint64_t *> &polys, const vector<const NTTTables *>
                 c.step[0] = step(NTB_ROWS_POST, R, C, D1, 0, m.TWBi, m.WBi, m.sTWBi, m.sWBi);
                 c.step[1] = step(NTB_TRANSPOSE, R, C, D1, D0, 0, 0, 0, 0);
                 c.step[2] = step(NTB_ROWS_POST, C, R, D0, 0, m.TWAi, m.WAi, m.sTWAi, m.sWAi);
-                push(B.ptrs(n), D1, (uint64_t)Rn * E * 8);
+                push(B.ptrs(n), D1, (uint64_t)Rn * E * 8, DPU_MRAM_HEAP_POINTER_NAME, g_incat);
                 bcast("NTB_CTX", 0, &c, sizeof(c));
                 launch();
                 pull(A.ptrs(n), D0, (uint64_t)Rn * E * 8);
@@ -725,13 +799,15 @@ static void ntt(const vector<uint64_t *> &polys, const vector<const NTTTables *>
             if (!inverse)
             {
                 c.step[0] = step(NTB_ROWS_PRE, ca, R, D0, 0, m.TWA, m.WA, m.sTWA, m.sWA);
-                push(A.ptrs(n), D0, (uint64_t)Rn * E * 8);
+                push(A.ptrs(n), D0, (uint64_t)Rn * E * 8, DPU_MRAM_HEAP_POINTER_NAME, g_incat);
                 bcast("NTB_CTX", 0, &c, sizeof(c));
                 launch();
                 const double x0 = now_ms();
-                pull(A.ptrs(n), D0, (uint64_t)Rn * E * 8);
+                pull(A.ptrs(n), D0, (uint64_t)Rn * E * 8, CAT_TRANS);
+                const double h0 = now_ms();
                 a2b();
-                push(B.ptrs(n), D0, (uint64_t)Rn * E * 8);
+                S.r_trans += now_ms() - h0;
+                push(B.ptrs(n), D0, (uint64_t)Rn * E * 8, DPU_MRAM_HEAP_POINTER_NAME, CAT_TRANS);
                 S.xchg += now_ms() - x0;
                 c.step[0] = step(NTB_ROWS_PRE, rb, C, D0, 0, m.TWB, m.WB, m.sTWB, m.sWB);
                 bcast("NTB_CTX", 0, &c, sizeof(c));
@@ -741,13 +817,15 @@ static void ntt(const vector<uint64_t *> &polys, const vector<const NTTTables *>
             else
             {
                 c.step[0] = step(NTB_ROWS_POST, rb, C, D0, 0, m.TWBi, m.WBi, m.sTWBi, m.sWBi);
-                push(B.ptrs(n), D0, (uint64_t)Rn * E * 8);
+                push(B.ptrs(n), D0, (uint64_t)Rn * E * 8, DPU_MRAM_HEAP_POINTER_NAME, g_incat);
                 bcast("NTB_CTX", 0, &c, sizeof(c));
                 launch();
                 const double x0 = now_ms();
-                pull(B.ptrs(n), D0, (uint64_t)Rn * E * 8);
+                pull(B.ptrs(n), D0, (uint64_t)Rn * E * 8, CAT_TRANS);
+                const double h0 = now_ms();
                 b2a();
-                push(A.ptrs(n), D0, (uint64_t)Rn * E * 8);
+                S.r_trans += now_ms() - h0;
+                push(A.ptrs(n), D0, (uint64_t)Rn * E * 8, DPU_MRAM_HEAP_POINTER_NAME, CAT_TRANS);
                 S.xchg += now_ms() - x0;
                 c.step[0] = step(NTB_ROWS_POST, ca, R, D0, 0, m.TWAi, m.WAi, m.sTWAi, m.sWAi);
                 bcast("NTB_CTX", 0, &c, sizeof(c));
@@ -997,8 +1075,8 @@ static void ew(int mode, const vector<Row> &rows, size_t N)
                 pb1[d] = (mode == EW_PMUL && sh) ? ((w && bs[r]) ? (const void *)(bs[r] + off) : z)
                                                  : ((w && w->b1) ? (const void *)(w->b1 + off) : z);
             }
-            push(pa0, (uint64_t)j * S1, S1);
-            push(pa1, RS + (uint64_t)j * S1, S1);
+            push(pa0, (uint64_t)j * S1, S1, DPU_MRAM_HEAP_POINTER_NAME, g_incat);
+            push(pa1, RS + (uint64_t)j * S1, S1, DPU_MRAM_HEAP_POINTER_NAME, g_incat);
             if (needb0)
                 push(pb0, 2 * RS + (uint64_t)j * S1, S1);
             if (b1slot)
@@ -1053,9 +1131,11 @@ static void divide_last(
     auto T = [&](size_t c, size_t i) {
         return t.data() + (c * I + i) * N;
     };
+    const double h0 = now_ms();
 #pragma omp parallel for
     for (size_t x = 0; x < C * I; x++)
         memcpy(T(x / I, x % I), last[x / I], N * 8);
+    S.r_repl += now_ms() - h0;
     for (size_t i = 0; i < I; i++)
         fill(hq.data() + i * N, hq.data() + (i + 1) * N, half % tabs[i]->modulus().value());
     vector<Row> red, sub, dif, mul, acc;
@@ -1093,7 +1173,10 @@ static void divide_last(
             }
         }
     ew(EW_SMUL, red, N);
-    ew(EW_SUB, sub, N);
+    {
+        InCatScope ic(CAT_REPL); /* first push of the copies of the last limb to every other limb */
+        ew(EW_SUB, sub, N);
+    }
     vector<uint64_t *> tp(C * I);
     vector<const NTTTables *> tt(C * I);
     for (size_t x = 0; x < C * I; x++)
@@ -1171,12 +1254,12 @@ static void accumulate(const vector<Row> &out, const vector<vector<Row>> &terms,
                 t[4 * Rn + j] = 0;
                 t[5 * Rn + j] = 0;
             }
-        push(tb.ptrs(n), T, 48 * Rn);
+        push(tb.ptrs(n), T, 48 * Rn, DPU_MRAM_HEAP_POINTER_NAME, CAT_STAGE);
         vector<const void *> pz(n, z), p(n);
         for (uint32_t j = 0; j < Rn; j++)
         {
-            push(pz, RS + (uint64_t)j * S1, S1);
-            push(pz, 3 * RS + (uint64_t)j * S1, S1);
+            push(pz, RS + (uint64_t)j * S1, S1, DPU_MRAM_HEAP_POINTER_NAME, CAT_STAGE);
+            push(pz, 3 * RS + (uint64_t)j * S1, S1, DPU_MRAM_HEAP_POINTER_NAME, CAT_STAGE);
         }
         bcast("EW_CTX", 0, &c, sizeof(c));
         for (size_t t = 0; t < terms.size(); t++)
@@ -1200,7 +1283,7 @@ static void accumulate(const vector<Row> &out, const vector<vector<Row>> &terms,
                 const long r = idx(d, j);
                 p[d] = r >= 0 ? (const void *)(out[r].a0 + (size_t)(d % k) * M) : sink(d, M);
             }
-            pull(p, (uint64_t)j * S1, S1);
+            pull(p, (uint64_t)j * S1, S1, CAT_STAGE);
         }
     }
 }
@@ -1321,7 +1404,7 @@ static void bconv(
             const uint32_t g = d / k;
             px[d] = g < gv ? (const void *)(&full[((size_t)g * K + j) * N + (size_t)(d % k) * Ms]) : sink(d, Ms);
         }
-        pull(px, off_out + j * Ms * 8, Ms * 8);
+        pull(px, off_out + j * Ms * 8, Ms * 8, CAT_REPL); /* partial sums leave the DPUs of their input limb */
     }
     vector<Row> outr(K);
     vector<vector<Row>> terms(gv, vector<Row>(K));
@@ -1335,6 +1418,7 @@ static void bconv(
             terms[g][j].q = &obase[j];
         }
     }
+    CatScope cs(CAT_REPL); /* the partial sums travel to the DPUs of their output limb */
     accumulate(outr, terms, N);
 }
 
@@ -1454,7 +1538,7 @@ static void ksmul(
                         }
                 }
             }
-            push(kb.ptrs(n), off, (uint64_t)Rn * SLOT);
+            push(kb.ptrs(n), off, (uint64_t)Rn * SLOT, DPU_MRAM_HEAP_POINTER_NAME, CAT_KEYTAB);
             if (resident)
             {
                 P.key_top += (uint64_t)Rn * SLOT;
@@ -1551,7 +1635,7 @@ static void automorph(const uint64_t *in, uint64_t *out, const uint32_t *T, size
         vector<const void *> pt(n);
         for (uint32_t d = 0; d < n; d++)
             pt[d] = P.loc.data() + (size_t)(d % k) * M;
-        push(pt, TAUTO, TS);
+        push(pt, TAUTO, TS, DPU_MRAM_HEAP_POINTER_NAME, CAT_KEYTAB);
         P.auto_T.assign(T, T + N);
         P.auto_epoch = P.epoch;
     }
@@ -1596,6 +1680,7 @@ static void automorph(const uint64_t *in, uint64_t *out, const uint32_t *T, size
                 p[d] = l >= 0 ? (const void *)(out + (size_t)l * N + (size_t)P.dst[d % k] * M) : sink(d, M);
             }
             pull(p, c.off_out + (uint64_t)r * M * 8, M * 8);
+            S.route_b += (uint64_t)n * M * 8;
         }
     }
 }
@@ -1675,6 +1760,10 @@ struct StepRec
     string name;
     size_t jobs;
     double total, xfer, dpu;
+    double cat_ms[4];
+    uint64_t cat_b[4];
+    double r_trans, r_repl;
+    uint64_t route_b, launches;
 };
 
 static vector<StepRec> *g_log = nullptr;
@@ -1685,9 +1774,27 @@ static void stepped(const char *name, size_t jobs, F f)
     const lcs::St s0 = lcs::S;
     const double t0 = now_ms();
     f();
-    const double t = now_ms() - t0;
+    const double t = now_ms() - t0 - (lcs::S.cyc_read - s0.cyc_read);
     if (g_log)
-        g_log->push_back({ name, jobs, t, lcs::S.xfer - s0.xfer, lcs::S.dpu - s0.dpu });
+    {
+        StepRec r{ name,
+                   jobs,
+                   t,
+                   lcs::S.xfer - s0.xfer,
+                   lcs::S.dpu - s0.dpu,
+                   {},
+                   {},
+                   lcs::S.r_trans - s0.r_trans,
+                   lcs::S.r_repl - s0.r_repl,
+                   lcs::S.route_b - s0.route_b,
+                   lcs::S.launches - s0.launches };
+        for (int c = 0; c < 4; c++)
+        {
+            r.cat_ms[c] = lcs::S.cat_ms[c] - s0.cat_ms[c];
+            r.cat_b[c] = lcs::S.cat_b[c] - s0.cat_b[c];
+        }
+        g_log->push_back(r);
+    }
 }
 
 /* SEAL key switching (one special prime) as the backend runs it: ModUp, key multiply, ModDown */
@@ -1723,9 +1830,11 @@ static void switch_key(Env &E, Ciphertext &encrypted, const uint64_t *target, co
     vector<lcs::Row> rows;
     stepped("modup_reduce", 0, [&] {
         R.resize(xs.size() * N);
+        const double h0 = now_ms();
 #pragma omp parallel for
         for (size_t m = 0; m < xs.size(); m++)
             memcpy(R.data() + m * N, t.data() + (xs[m] % decomp) * N, N * 8);
+        lcs::S.r_repl += now_ms() - h0;
         for (size_t I = 0; I < rns; I++)
         {
             const Modulus &qI = key_modulus[ki(I)];
@@ -1760,7 +1869,10 @@ static void switch_key(Env &E, Ciphertext &encrypted, const uint64_t *target, co
         pr[m] = R.data() + m * N;
         tr[m] = &tabs[ki(xs[m] / decomp)];
     }
-    stepped("modup_ntt", xs.size(), [&] { lcs::ntt(pr, tr, false); });
+    stepped("modup_ntt", xs.size(), [&] {
+        lcs::InCatScope ic(lcs::CAT_REPL); /* the digit copies reach the DPUs of their output modulus */
+        lcs::ntt(pr, tr, false);
+    });
     vector<long> pos(rns * decomp, -1);
     for (size_t m = 0; m < xs.size(); m++)
         pos[xs[m]] = (long)m;
@@ -1948,6 +2060,10 @@ int main(int argc, char **argv)
     printf("#seq,layout,k,G,dpus,seq,total_ms,xfer_ms,dpu_ms,host_ms,ok\n");
     printf(
         "#stepcold,layout,k,G,dpus,seq,idx,step,jobs,total_ms,xfer_ms,dpu_ms,host_ms  (first run: tables and keys pushed)\n");
+    printf(
+        "#primx,layout,k,G,dpus,op,stage_ms,trans_ms,repl_ms,keytab_ms,stage_b,trans_b,repl_b,keytab_b,rearr_trans_ms,rearr_repl_ms,route_b,launches  (mean per run)\n");
+    printf(
+        "#stepx,layout,k,G,dpus,seq,idx,step,stage_ms,trans_ms,repl_ms,keytab_ms,stage_b,trans_b,repl_b,keytab_b,rearr_trans_ms,rearr_repl_ms,route_b,launches\n");
     fflush(stdout);
     for (int a = 3; a < argc; a++)
     {
@@ -1999,12 +2115,13 @@ int main(int argc, char **argv)
                 run();
                 const bool ok = check ? check() : true;
                 vector<double> t, x, d;
+                const lcs::St sa = lcs::S;
                 for (int r = 0; r < reps; r++)
                 {
                     const lcs::St s0 = lcs::S;
                     const double t0 = now_ms();
                     run();
-                    t.push_back(now_ms() - t0);
+                    t.push_back(now_ms() - t0 - (lcs::S.cyc_read - s0.cyc_read));
                     x.push_back(lcs::S.xfer - s0.xfer);
                     d.push_back(lcs::S.dpu - s0.dpu);
                 }
@@ -2012,6 +2129,16 @@ int main(int argc, char **argv)
                 printf(
                     "prim,%s,%s,%.3f,%.3f,%.3f,%.3f,%s\n", tag().c_str(), op, mt, mx, md, mt - mx - md,
                     ok ? "PASS" : "FAIL");
+                /* copy categories and CPU rearrangement, mean over the runs (as stepx) */
+                const lcs::St &sb = lcs::S;
+                const double R = reps > 0 ? reps : 1;
+                printf(
+                    "primx,%s,%s,%.3f,%.3f,%.3f,%.3f,%.0f,%.0f,%.0f,%.0f,%.3f,%.3f,%.0f,%.0f\n", tag().c_str(), op,
+                    (sb.cat_ms[0] - sa.cat_ms[0]) / R, (sb.cat_ms[1] - sa.cat_ms[1]) / R,
+                    (sb.cat_ms[2] - sa.cat_ms[2]) / R, (sb.cat_ms[3] - sa.cat_ms[3]) / R,
+                    (sb.cat_b[0] - sa.cat_b[0]) / R, (sb.cat_b[1] - sa.cat_b[1]) / R, (sb.cat_b[2] - sa.cat_b[2]) / R,
+                    (sb.cat_b[3] - sa.cat_b[3]) / R, (sb.r_trans - sa.r_trans) / R, (sb.r_repl - sa.r_repl) / R,
+                    (sb.route_b - sa.route_b) / R, (sb.launches - sa.launches) / R);
             }
             catch (Infeasible &e)
             {
@@ -2160,7 +2287,7 @@ int main(int argc, char **argv)
                         fflush(stdout);
                         return;
                     }
-                    const double tt = now_ms() - t0;
+                    const double tt = now_ms() - t0 - (lcs::S.cyc_read - s0.cyc_read);
                     g_log = nullptr;
                     if (r == 0)
                     { /* warm-up: also the cost of a cold start (tables, keys, kernel loads) */
@@ -2190,6 +2317,22 @@ int main(int argc, char **argv)
                     printf(
                         "step,%s,%s,%zu,%s,%zu,%.3f,%.3f,%.3f,%.3f\n", tag().c_str(), sname, i, logs[0][i].name.c_str(),
                         logs[0][i].jobs, ma, mb, mc, ma - mb - mc);
+                    /* copy categories (median ms, bytes), CPU rearrangement of the exchanges, launches */
+                    vector<double> cm[4], rt, rr;
+                    for (auto &lg : logs)
+                    {
+                        for (int c = 0; c < 4; c++)
+                            cm[c].push_back(lg[i].cat_ms[c]);
+                        rt.push_back(lg[i].r_trans);
+                        rr.push_back(lg[i].r_repl);
+                    }
+                    const StepRec &z = logs[0][i];
+                    printf(
+                        "stepx,%s,%s,%zu,%s,%.3f,%.3f,%.3f,%.3f,%llu,%llu,%llu,%llu,%.3f,%.3f,%llu,%llu\n",
+                        tag().c_str(), sname, i, z.name.c_str(), median(cm[0]), median(cm[1]), median(cm[2]),
+                        median(cm[3]), (unsigned long long)z.cat_b[0], (unsigned long long)z.cat_b[1],
+                        (unsigned long long)z.cat_b[2], (unsigned long long)z.cat_b[3], median(rt), median(rr),
+                        (unsigned long long)z.route_b, (unsigned long long)z.launches);
                 }
                 const double mt = median(t), mx = median(xx), md = median(d);
                 printf(

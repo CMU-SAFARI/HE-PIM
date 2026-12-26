@@ -10,6 +10,7 @@
 #include <mram.h>
 #include <alloc.h>
 #include <barrier.h>
+#include "seal/upmem/support/kcycles.h"
 #include "seal/upmem/support/ksmul_tile_s_context.h"
 #include "seal/upmem/support/cuintarithsmallmod.h"
 
@@ -21,13 +22,15 @@ BARRIER_INIT(kst_barrier, NR_TASKLETS);
 
 int main(void)
 {
+    KCYC_BEGIN();
     const unsigned tid = me();
     const uint64_t H = (uint64_t)DPU_MRAM_HEAP_POINTER;
     if (tid == 0)
         mem_reset();
     barrier_wait(&kst_barrier);
 
-    const uint32_t Rn = KST_S_CTX.R, M = KST_S_CTX.M, L = KST_S_CTX.L, mode = KST_S_CTX.mode;
+    const uint32_t Rn = KST_S_CTX.R, M = KST_S_CTX.M, L = KST_S_CTX.L,
+                   mode = HEPIM_HWMUL ? KST_BARRETT : KST_S_CTX.mode;
     uint64_t *o = (uint64_t *)mem_alloc(KST_BS * 8);
     uint64_t *k0 = (uint64_t *)mem_alloc(KST_BS * 8);
     uint64_t *k1 = (uint64_t *)mem_alloc(KST_BS * 8);
@@ -101,5 +104,6 @@ int main(void)
     }
     KST_MRAM_BYTES[tid] = bytes;
     barrier_wait(&kst_barrier);
+    KCYC_END();
     return 0;
 }

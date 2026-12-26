@@ -30,6 +30,12 @@
    Usage: seal_paper kernels <limbs> <budget,...> [--cpu]
           seal_paper convimg <limbs> <img> <budget> [--cpu]
           seal_paper elem <limbs> <count> <budget> [--cpu]
+          seal_paper tables <limbs> <budget> <reps> [w1,w2,...]
+     tables: every row of Tables 4 and 5 (arithmetic operations and algorithmic
+     subroutines), one untimed warm-up and then <reps> timed runs, each printed
+     as a "tab" row with the full breakdown of Section VII (copies by category, kernel
+     launches and loads, CPU rearrangement of the exchanges); see print_tab().
+     A "launch0" row gives the time of one launch of an empty kernel.
    CSV on stdout: row,<workload>,limbs,budget,dpus,k,variant,total_ms,xfer_ms,dpu_ms,host_ms,ok */
 #include "seal/seal.h"
 #include "seal/util/ntt.h"
@@ -67,7 +73,9 @@ void rotate_sum_upmem(
 void reduce_sum(const vector<Ciphertext> &, const SEALContext &, Ciphertext &, const size_t);
 void bconv_multidpu(const uint64_t *, uint64_t *, const vector<Modulus> &, const vector<Modulus> &, size_t);
 void evalpoly_upmem(Ciphertext, const vector<double> &, double, const RelinKeys &, const SEALContext &, Ciphertext &);
+void automorph(const uint64_t *, uint64_t *, const uint32_t *, size_t, size_t);
 extern double g_xfer_ms, g_dpu_ms;
+extern unsigned long long g_mram_bytes;
 void bench_reset();
 }}} // namespace seal::upmem::upmem_backend
 namespace ub = seal::upmem::upmem_backend;
@@ -539,6 +547,191 @@ int main(int argc, char **argv)
                 b, lc::pool_dpus(), lc::pool_slices(), (unsigned long)s.key_pushes, (unsigned long)s.key_hits,
                 (unsigned long)s.table_pushes, (unsigned long)s.loads);
         }
+    }
+    else if (mode == "tables")
+    {
+        if (argc < 5)
+        {
+            fprintf(stderr, "usage: seal_paper tables <limbs> <budget> <reps> [w1,w2,...]\n");
+            return 1;
+        }
+        g_budget = (uint32_t)atoi(argv[3]);
+        const int reps = atoi(argv[4]);
+        string only = argc > 5 && argv[5][0] != '-' ? string(",") + argv[5] + "," : "";
+        auto want = [&](const char *w) {
+            return only.empty() || only.find(string(",") + w + ",") != string::npos;
+        };
+        Env E(g_limbs, true);
+        const size_t N = E.N, L = E.L, hint = lc::groups_hint(*E.ctx);
+        setenv("HEPIM_LC_K", to_string(k_for(g_limbs, g_budget)).c_str(), 1);
+        lc::release();
+        /* SEAL references (CPU, untimed here) */
+        Ciphertext r_add = E.ct, r_cm, r_rl, r_rot = E.ct, r_hm, r_ev, r_conv;
+        E.ev->add_inplace(r_add, E.ct);
+        E.ev->multiply(E.ct, E.ct, r_cm);
+        r_rl = r_cm;
+        E.ev->relinearize_inplace(r_rl, E.rk);
+        E.ev->rotate_vector_inplace(r_rot, 1, E.gk);
+        E.ev->multiply(E.ct, E.ct, r_hm);
+        E.ev->relinearize_inplace(r_hm, E.rk);
+        E.ev->rescale_to_next_inplace(r_hm);
+        vector<uint64_t> r_be;
+        bconv_sub(E, false, r_be);
+        if (want("polyeval"))
+            evalmod(E, false, r_ev);
+        if (want("conv32"))
+            conv(E, false, r_conv);
+        printf(
+            "#tab,workload,rep,total_ms,launches,launch_ms,loads,load_ms,alloc_ms,"
+            "stage_ms,intra_ms,cross_ms,key_ms,table_ms,init_ms,stage_b,intra_b,cross_b,key_b,table_b,init_b,"
+            "stage_n,intra_n,cross_n,key_n,table_n,init_n,rearr_intra_ms,rearr_cross_ms,host_instr_ms,perm_b,route_b,"
+            "mul_ops,add_ops,mul_max,add_max,mram_b,rearr_stage_ms,rearr_buf_ms,key_host_ms,body_ms,body_mean_ms,cyc_read_ms,ok\n");
+        auto print_tab = [&](const char *w, int rep, double total, const lc::Stats &a, const lc::Stats &b,
+                             const char *ok) {
+            printf(
+                "tab,%s,%d,%.3f,%llu,%.3f,%llu,%.3f,%.3f", w, rep, total, (unsigned long long)(b.launches - a.launches),
+                b.dpu_ms - a.dpu_ms, (unsigned long long)(b.loads - a.loads), b.load_ms - a.load_ms,
+                b.alloc_ms - a.alloc_ms);
+            for (int c = 0; c < lc::CAT_N; c++)
+                printf(",%.3f", b.cat_ms[c] - a.cat_ms[c]);
+            for (int c = 0; c < lc::CAT_N; c++)
+                printf(",%llu", (unsigned long long)(b.cat_bytes[c] - a.cat_bytes[c]));
+            for (int c = 0; c < lc::CAT_N; c++)
+                printf(",%llu", (unsigned long long)(b.cat_copies[c] - a.cat_copies[c]));
+            printf(
+                ",%.3f,%.3f,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%s\n",
+                b.rearr_intra_ms - a.rearr_intra_ms, b.rearr_cross_ms - a.rearr_cross_ms, b.host_ms - a.host_ms,
+                (unsigned long long)(b.perm_bytes - a.perm_bytes), (unsigned long long)(b.route_bytes - a.route_bytes),
+                (unsigned long long)(b.mul_ops - a.mul_ops), (unsigned long long)(b.add_ops - a.add_ops),
+                (unsigned long long)b.mul_ops_max, (unsigned long long)b.add_ops_max,
+                (unsigned long long)ub::g_mram_bytes, b.rearr_stage_ms - a.rearr_stage_ms,
+                b.rearr_buf_ms - a.rearr_buf_ms, b.key_host_ms - a.key_host_ms, b.body_ms - a.body_ms,
+                b.body_mean_ms - a.body_mean_ms, b.cyc_read_ms - a.cyc_read_ms, ok);
+            fflush(stdout);
+        };
+        bool probed = false;
+        auto probe = [&](const char *when) {
+            double p10 = 0, p90 = 0;
+            const double m = lc::launch_overhead_ms(200, &p10, &p90);
+            printf("launch0,%s,%u,%.4f,%.4f,%.4f\n", when, lc::pool_dpus(), m, p10, p90);
+            fflush(stdout);
+        };
+        /* prep() is untimed (fresh operands), run() is timed; check() runs after the last rep */
+        auto measure = [&](const char *w, function<void()> prep, function<void()> run, function<bool()> check) {
+            if (!want(w))
+                return;
+            prep();
+            run(); /* warm-up: DPU set, kernels, tables, keys, Shoup factors */
+            if (!probed)
+            {
+                probe("start");
+                probed = true;
+            }
+            const auto k0 = lc::kernel_times();
+            for (int r = 0; r < reps; r++)
+            {
+                prep();
+                lc::stats().mul_ops_max = lc::stats().add_ops_max = 0;
+                const lc::Stats a = lc::stats();
+                ub::bench_reset();
+                lc::op_start();
+                const double t0 = now_ms();
+                run();
+                const double t = now_ms() - t0;
+                const bool last = r + 1 == reps;
+                print_tab(w, r, t, a, lc::stats(), last ? (check() ? "PASS" : "FAIL") : "-");
+            }
+            for (auto &kv : lc::kernel_times())
+            { /* per-kernel launch time, mean per run */
+                auto it = k0.find(kv.first);
+                const double ms = kv.second.first - (it != k0.end() ? it->second.first : 0.0);
+                const double n = (double)(kv.second.second - (it != k0.end() ? it->second.second : 0));
+                if (n > 0)
+                    printf("ktime,%s,%s,%.3f,%.1f\n", w, kv.first.c_str(), ms / reps, n / reps);
+            }
+        };
+        /* Table 4: arithmetic operations */
+        vector<uint64_t> buf(2 * L * N), out(L * N), y;
+        vector<uint64_t *> pp(2 * L);
+        vector<const NTTTables *> tt(2 * L);
+        auto qt = E.ctx->first_context_data()->small_ntt_tables();
+        for (size_t j = 0; j < 2 * L; j++)
+        {
+            pp[j] = buf.data() + j * N;
+            tt[j] = &qt[j % L];
+        }
+        auto fresh_ct = [&] {
+            std::copy(E.ct.data(), E.ct.data() + 2 * L * N, buf.begin());
+        };
+        measure("ntt", fresh_ct, [&] { lc::ntt(pp, tt, false, hint); }, [] { return true; });
+        measure("intt", fresh_ct, [&] { lc::ntt(pp, tt, true, hint); }, [] { return true; });
+        Ciphertext x, u, m;
+        measure("hadd", [&] { x = E.ct; }, [&] { ub::hadd(x, E.ct, 2, *E.ctx, u, 1); }, [&] { return same(x, r_add); });
+        measure("pmul", [&] { x = E.ct; }, [&] { ub::pmult(x, E.pts[0], 2, *E.ctx, u, 1); }, [] { return true; });
+        auto fresh3 = [&] {
+            m = E.ct;
+            m.resize(*E.ctx, E.ct.parms_id(), 3);
+        };
+        measure(
+            "cmul", fresh3, [&] { ub::upmem_ckks_multiply_3poly(m, E.ct, *E.ctx, u, 1); },
+            [&] { return same(m, r_cm); });
+        vector<uint32_t> T(N);
+        {
+            int logN = 0;
+            while ((size_t(1) << logN) < N)
+                logN++;
+            const uint32_t elt = E.ctx->key_context_data()->galois_tool()->get_elt_from_step(1);
+            for (size_t i = N; i < 2 * N; i++)
+            {
+                const uint32_t r = reverse_bits<uint32_t>((uint32_t)i, logN + 1);
+                T[i - N] = reverse_bits<uint32_t>((uint32_t)((((uint64_t)elt * r) >> 1) & (N - 1)), logN);
+            }
+        }
+        measure(
+            "automorph", [] {}, [&] { ub::automorph(E.ct.data(0), out.data(), T.data(), N, L); },
+            [&] {
+                for (size_t l = 0; l < L; l++)
+                    for (size_t n = 0; n < N; n += 997)
+                        if (out[l * N + n] != E.ct.data(0)[l * N + T[n]])
+                            return false;
+                return true;
+            });
+        vector<uint64_t> bx(E.ct.data(1), E.ct.data(1) + L * N), by(E.P.size() * N), rb(E.P.size() * N);
+        {
+            auto pool = MemoryManager::GetPool();
+            RNSBase ib(E.Q, pool), ob(E.P, pool);
+            BaseConverter bc(ib, ob, pool);
+            bc.fast_convert_array(ConstRNSIter(bx.data(), N), RNSIter(rb.data(), N), pool);
+        }
+        measure(
+            "bconv", [] {}, [&] { ub::bconv_multidpu(bx.data(), by.data(), E.Q, E.P, N); }, [&] { return by == rb; });
+        /* Table 5: algorithmic subroutines */
+        measure("basisext", [] {}, [&] { bconv_sub(E, true, y); }, [&] { return y == r_be; });
+        measure(
+            "relin", [&] { m = r_cm; }, [&] { ub::relinearize_upmem(m, E.rk, *E.ctx); }, [&] { return same(m, r_rl); });
+        measure(
+            "hrot", [&] { x = E.ct; }, [&] { ub::rotate_upmem(x, 1, E.gk, *E.ctx); }, [&] { return same(x, r_rot); });
+        measure(
+            "hmult", fresh3,
+            [&] {
+                ub::upmem_ckks_multiply_3poly(m, E.ct, *E.ctx, u, 1);
+                ub::relinearize_upmem(m, E.rk, *E.ctx);
+                ub::rescale_upmem(m, *E.ctx);
+            },
+            [&] { return same(m, r_hm); });
+        Ciphertext ev_o;
+        measure("polyeval", [] {}, [&] { evalmod(E, true, ev_o); }, [&] { return same(ev_o, r_ev); });
+        /* Conv last, on a fresh DPU set: its 58 rotation keys fill the key region */
+        Ciphertext co;
+        if (want("conv32"))
+            lc::release();
+        measure("conv32", [] {}, [&] { conv(E, true, co); }, [&] { return decode_err(E, co, r_conv) < 1e-6; });
+        probe("end");
+        auto &s = lc::stats();
+        fprintf(
+            stderr, "[tables] pool %u DPUs, k=%u, %lu key pushes, %lu key hits, %lu table pushes, %lu kernel loads\n",
+            lc::pool_dpus(), lc::pool_slices(), (unsigned long)s.key_pushes, (unsigned long)s.key_hits,
+            (unsigned long)s.table_pushes, (unsigned long)s.loads);
     }
     else if (mode == "convimg")
     {

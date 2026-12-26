@@ -15,9 +15,9 @@ Every result has three steps. An experiment script measures it and writes to `ou
 | Figure 5 | `section6` | `experiments/figure5_scaling.sh` | `pim/figure5_scaling`, `cpu` | `figure5.py` |
 | Figure 6(a) | `section6` | `experiments/figure6_elementwise.sh`, `experiments/table5.sh` | `pim/figure6_elementwise`, `gpu` | `figure6.py` |
 | Figure 6(b), LoLA-x² | `section6` | `experiments/figure6_lola.sh`, `baselines/cpu/run.sh lola` | `pim/figure6_lola`, `cpu` | `figure6.py` |
-| Figure 6(b), LeNet-ReLU | `main` | see `bootstrapping/README.md` on `main` | `pim/figure6_lenet`, `cpu/lenet.csv` | `figure6.py` |
-| §VI, bootstrapping | `main` | see `bootstrapping/README.md` on `main` | `pim/bootstrapping` | `tables.py` |
-| Figure 7 | `main` | `experiments/figure7_future.sh` | `future` | `figure7.py` |
+| Figure 6(b), LeNet-ReLU | `bootstrapping` | see `nexus/README.md` on that branch | `pim/figure6_lenet`, `cpu/lenet.csv` | `figure6.py` |
+| §VI, bootstrapping | `bootstrapping` | see `nexus/README.md` on that branch | `pim/bootstrapping` | `tables.py` |
+| Figure 7 | `main` | `experiments/figure7_future.sh` | `future` | `design_model.py`, then `figure7.py` |
 
 The names in the code differ from those in the paper for four workloads. `bconv` is BasisExt, `bconv_KL` is BConv, `evalmod` is PolyEval, and `conv32` is Conv on a 32 x 32 input.
 

@@ -11,6 +11,7 @@
 #include <mram.h>
 #include <alloc.h>
 #include <barrier.h>
+#include "seal/upmem/support/kcycles.h"
 #include "seal/upmem/support/bconv_partial_s_context.h"
 #include "seal/upmem/support/cuintarithsmallmod.h"
 
@@ -21,13 +22,16 @@ BARRIER_INIT(bps_barrier, NR_TASKLETS);
 #define KMAX 32
 
 static uint64_t *s_rc, *s_p, *s_crp;
-static __dma_aligned uint64_t g_acc[NR_TASKLETS][KMAX];
+#define BPS_BS 8 /* coefficients per tasklet block: KMAX x 8 accumulators = 2 KB of WRAM per tasklet */
+static __dma_aligned uint64_t g_acc[NR_TASKLETS][KMAX * BPS_BS];
+static __dma_aligned uint64_t g_x[NR_TASKLETS][BPS_BS];
 
 int main(void)
 {
+    KCYC_BEGIN();
     const unsigned tid = me();
     const uint64_t H = (uint64_t)DPU_MRAM_HEAP_POINTER;
-    const uint32_t M = BCPS_CTX.M, K = BCPS_CTX.K, R = BCPS_CTX.R, sh = BCPS_CTX.shoup;
+    const uint32_t M = BCPS_CTX.M, K = BCPS_CTX.K, R = BCPS_CTX.R, sh = HEPIM_HWMUL ? 0 : BCPS_CTX.shoup;
     const uint32_t W = 6 + 2 * K;
     uint64_t bytes = 0;
     if (tid == 0)
@@ -46,37 +50,46 @@ int main(void)
         bytes += (uint64_t)R * W * 8 + K * 32;
     }
     barrier_wait(&bps_barrier);
-    uint64_t *acc = g_acc[tid];
-    for (uint32_t n = tid; n < M; n += NR_TASKLETS)
+    /* blocks of BPS_BS coefficients per tasklet: one DMA per input limb and per output modulus
+       instead of one 8-byte DMA per coefficient */
+    uint64_t *acc = g_acc[tid], *xb = g_x[tid];
+    for (uint32_t n0 = tid * BPS_BS; n0 < M; n0 += NR_TASKLETS * BPS_BS)
     {
-        for (uint32_t j = 0; j < K; j++)
+        const uint32_t nb = (M - n0 < BPS_BS) ? M - n0 : BPS_BS;
+        for (uint32_t j = 0; j < K * BPS_BS; j++)
             acc[j] = 0;
         for (uint32_t i = 0; i < R; i++)
         {
             const uint64_t *rc = s_rc + (uint64_t)i * W;
             const uint64_t qi = rc[0], qhi = rc[1], qhis = rc[2];
             const uint64_t *Mc = rc + 6, *Ms = rc + 6 + K;
-            uint64_t x;
-            mram_read((__mram_ptr void const *)(H + BCPS_CTX.off_x + ((uint64_t)i * M + n) * 8), &x, 8);
-            bytes += 8;
-            if (sh)
+            mram_read((__mram_ptr void const *)(H + BCPS_CTX.off_x + ((uint64_t)i * M + n0) * 8), xb, nb * 8);
+            bytes += nb * 8;
+            for (uint32_t b = 0; b < nb; b++)
             {
-                const uint64_t t = multiply_uint_mod_shoup(x, qhi, qhis, qi);
-                for (uint32_t j = 0; j < K; j++)
-                    acc[j] = add_uint_mod(acc[j], multiply_uint_mod_shoup(t, Mc[j], Ms[j], s_p[j]), s_p[j]);
-            }
-            else
-            {
-                const uint64_t t = multiply_uint_mod(x, qhi, qi, rc + 3);
-                for (uint32_t j = 0; j < K; j++)
-                    acc[j] = add_uint_mod(acc[j], multiply_uint_mod(t, Mc[j], s_p[j], s_crp + 3 * j), s_p[j]);
+                if (sh)
+                {
+                    const uint64_t t = multiply_uint_mod_shoup(xb[b], qhi, qhis, qi);
+                    for (uint32_t j = 0; j < K; j++)
+                        acc[j * BPS_BS + b] =
+                            add_uint_mod(acc[j * BPS_BS + b], multiply_uint_mod_shoup(t, Mc[j], Ms[j], s_p[j]), s_p[j]);
+                }
+                else
+                {
+                    const uint64_t t = multiply_uint_mod(xb[b], qhi, qi, rc + 3);
+                    for (uint32_t j = 0; j < K; j++)
+                        acc[j * BPS_BS + b] = add_uint_mod(
+                            acc[j * BPS_BS + b], multiply_uint_mod(t, Mc[j], s_p[j], s_crp + 3 * j), s_p[j]);
+                }
             }
         }
         for (uint32_t j = 0; j < K; j++)
-            mram_write(&acc[j], (__mram_ptr void *)(H + BCPS_CTX.off_out + ((uint64_t)j * M + n) * 8), 8);
-        bytes += (uint64_t)K * 8;
+            mram_write(
+                &acc[j * BPS_BS], (__mram_ptr void *)(H + BCPS_CTX.off_out + ((uint64_t)j * M + n0) * 8), nb * 8);
+        bytes += (uint64_t)K * nb * 8;
     }
     BCPS_MRAM_BYTES[tid] = bytes;
     barrier_wait(&bps_barrier);
+    KCYC_END();
     return 0;
 }

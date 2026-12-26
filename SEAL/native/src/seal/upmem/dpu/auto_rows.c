@@ -9,6 +9,7 @@
 #include <mram.h>
 #include <alloc.h>
 #include <barrier.h>
+#include "seal/upmem/support/kcycles.h"
 #include "seal/upmem/support/auto_rows_context.h"
 
 __host auto_rows_context AUTOR_CTX;
@@ -24,6 +25,7 @@ static uint64_t *g_in;
 
 int main(void)
 {
+    KCYC_BEGIN();
     const unsigned tid = me();
     const uint32_t M = AUTOR_CTX.M, rows = AUTOR_CTX.rows;
     const uint64_t H = (uint64_t)DPU_MRAM_HEAP_POINTER;
@@ -79,5 +81,7 @@ int main(void)
         }
     }
     AUTOR_MRAM_BYTES[tid] = bytes;
+    barrier_wait(&ar_barrier);
+    KCYC_END();
     return 0;
 }

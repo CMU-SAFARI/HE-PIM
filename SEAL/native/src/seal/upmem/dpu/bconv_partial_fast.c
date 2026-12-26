@@ -6,6 +6,7 @@
  * unchanged, so the run time is the kernel time with a hardware multiplier.
  * The results are incorrect. Use this kernel only for timing.
  */
+#define HEPIM_HWMUL 1 /* no Shoup factors with a hardware multiplier */
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>

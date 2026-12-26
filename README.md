@@ -66,7 +66,7 @@ The paper uses three versions of the backend. Check out the version that belongs
 |---|---|---|
 | tag `section6` | §V-C and §VI | The characterized backend. |
 | branch `main` | §VII | Radix-4 NTT, block transfers in base conversion, cycle counters, and the kernels that emulate a hardware multiplier. HMult takes 2.1 s instead of 2.9 s. Use this version for new work. |
-| `bootstrapping/` on `main` | Bootstrapping and LeNet-ReLU | The backend with the CKKS bootstrapping of NEXUS. This directory is under GPL-3.0. |
+| branch `bootstrapping` | Bootstrapping and LeNet-ReLU | The backend with the CKKS bootstrapping of NEXUS. This branch is under GPL-3.0. |
 
 ## Installation
 
@@ -151,6 +151,6 @@ If you have any suggestions for improvement, find a bug, or have further questio
 
 ## License
 
-Our code is under the MIT license ([LICENSE](LICENSE)). [THIRD_PARTY.md](THIRD_PARTY.md) lists the licenses of the software that we include, link, or compare against. The directory `bootstrapping/` on `main` is under GPL-3.0, because it includes code from NEXUS.
+Our code is under the MIT license ([LICENSE](LICENSE)). [THIRD_PARTY.md](THIRD_PARTY.md) lists the licenses of the software that we include, link, or compare against. The branch `bootstrapping` is under GPL-3.0, because it includes code from NEXUS.
 
 The code is a research prototype. Do not use it to protect real data.

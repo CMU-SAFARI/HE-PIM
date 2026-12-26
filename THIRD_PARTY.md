@@ -7,4 +7,4 @@
 | [PhantomFHE](https://github.com/encryptorion-lab/phantom-fhe), the copy in [NEXUS](https://github.com/zju-abclab/NEXUS) | GPL-3.0 | GPU baseline. Not included. `baselines/gpu/build.sh` compiles it from your checkout, and the resulting program is under GPL-3.0. |
 | [Cheddar](https://github.com/scale-snu/cheddar-fhe) | MIT | GPU baseline. Not included. |
 
-The directory `bootstrapping/` on `main` also includes the bootstrapping of NEXUS (GPL-3.0) and links [NTL](https://libntl.org) (LGPL-2.1 or later).
+The branch `bootstrapping` also includes the bootstrapping of NEXUS (GPL-3.0) and links [NTL](https://libntl.org) (LGPL-2.1 or later).

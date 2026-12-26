@@ -24,7 +24,7 @@ The last column of a check is `PASS` when the output matches SEAL. `pim/figure5_
 
 ## Future PIM systems
 
-`future/designs.csv` holds the latencies of Figure 7. Each design adds one change to the design above it.
+`future/designs.csv` holds the latencies of Figure 7. `analysis/design_model.py` computes the PIM designs from the output of `experiments/figure7_future.sh`. Each design adds one change to the design above it.
 
 | Design | Change |
 |---|---|

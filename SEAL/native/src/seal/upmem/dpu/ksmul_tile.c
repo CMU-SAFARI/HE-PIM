@@ -12,6 +12,7 @@
 #include <mram.h>
 #include <alloc.h>
 #include <barrier.h>
+#include "seal/upmem/support/kcycles.h"
 #include "seal/upmem/support/ksmul_tile_context.h"
 #include "seal/upmem/support/cuintarithsmallmod.h"
 
@@ -20,16 +21,25 @@ __host uint64_t KST_MRAM_BYTES[NR_TASKLETS]; /* MRAM<->WRAM bytes moved by each 
 BARRIER_INIT(kst_barrier, NR_TASKLETS);
 
 #define RD(off, buf) mram_read((__mram_ptr void const *)(H + (off) + boff), (buf), KST_BS * 8)
+/* lazy-reduction steps of the modular accumulation; the stand-in variants
+   (ksmul_tile_noadd.c, _cnt.c) override them */
+#ifndef KST_RED2
+#define KST_RED2(x, q2) ((x) >= (q2) ? (x) - (q2) : (x))
+#endif
+#ifndef KST_RED1
+#define KST_RED1(x, q) ((x) >= (q) ? (x) - (q) : (x))
+#endif
 
 int main(void)
 {
+    KCYC_BEGIN();
     const unsigned tid = me();
     const uint64_t H = (uint64_t)DPU_MRAM_HEAP_POINTER;
     if (tid == 0)
         mem_reset();
     barrier_wait(&kst_barrier);
 
-    const uint32_t M = KST_CTX.M, L = KST_CTX.L, mode = KST_CTX.mode;
+    const uint32_t M = KST_CTX.M, L = KST_CTX.L, mode = HEPIM_HWMUL ? KST_BARRETT : KST_CTX.mode;
     const uint64_t q = KST_CTX.modulus, q2 = 2 * q;
     const uint64_t cr[3] = { KST_CTX.const_ratio[0], KST_CTX.const_ratio[1], KST_CTX.const_ratio[2] };
     uint64_t *o = (uint64_t *)mem_alloc(KST_BS * 8);
@@ -63,9 +73,9 @@ int main(void)
                 for (uint32_t i = 0; i < KST_BS; i++)
                 {
                     uint64_t x = a0[i] + multiply_uint_mod_lazy(o[i], k0[i], s0[i], q);
-                    a0[i] = x >= q2 ? x - q2 : x;
+                    a0[i] = KST_RED2(x, q2);
                     uint64_t y = a1[i] + multiply_uint_mod_lazy(o[i], k1[i], s1[i], q);
-                    a1[i] = y >= q2 ? y - q2 : y;
+                    a1[i] = KST_RED2(y, q2);
                 }
             }
             else if (mode == KST_SHOUP_OP)
@@ -75,9 +85,9 @@ int main(void)
                 for (uint32_t i = 0; i < KST_BS; i++)
                 {
                     uint64_t x = a0[i] + multiply_uint_mod_lazy(k0[i], o[i], s0[i], q);
-                    a0[i] = x >= q2 ? x - q2 : x;
+                    a0[i] = KST_RED2(x, q2);
                     uint64_t y = a1[i] + multiply_uint_mod_lazy(k1[i], o[i], s0[i], q);
-                    a1[i] = y >= q2 ? y - q2 : y;
+                    a1[i] = KST_RED2(y, q2);
                 }
             }
             else
@@ -92,10 +102,8 @@ int main(void)
         if (mode != KST_BARRETT)
             for (uint32_t i = 0; i < KST_BS; i++)
             {
-                if (a0[i] >= q)
-                    a0[i] -= q;
-                if (a1[i] >= q)
-                    a1[i] -= q;
+                a0[i] = KST_RED1(a0[i], q);
+                a1[i] = KST_RED1(a1[i], q);
             }
         mram_write(a0, (__mram_ptr void *)(H + KST_CTX.off_out + e0 * 8), KST_BS * 8);
         mram_write(a1, (__mram_ptr void *)(H + KST_CTX.off_out + ((uint64_t)M + e0) * 8), KST_BS * 8);
@@ -103,5 +111,6 @@ int main(void)
     }
     KST_MRAM_BYTES[tid] = bytes;
     barrier_wait(&kst_barrier);
+    KCYC_END();
     return 0;
 }

@@ -6,7 +6,7 @@
  * EW_MRAM_BYTES[t] reports the MRAM<->WRAM bytes moved by tasklet t.
  * Build with -fno-jump-tables (dpu/CMakeLists.txt): the switch below has
  * enough cases for LLVM to emit a jump table, and a jump table in this PIE
- * DPU binary faults the DPU at launch (bisected, Sep 2026).
+ * DPU binary faults the DPU at launch.
  */
 #include <stdint.h>
 #include <stdbool.h>
@@ -14,6 +14,7 @@
 #include <mram.h>
 #include <alloc.h>
 #include <barrier.h>
+#include "seal/upmem/support/kcycles.h"
 #include "seal/upmem/support/ew_tile_context.h"
 #include "seal/upmem/support/cuintarithsmallmod.h"
 
@@ -28,6 +29,7 @@ static uint64_t *g_q, *g_cr, *g_s, *g_ss;
 
 int main(void)
 {
+    KCYC_BEGIN();
     const unsigned tid = me();
     const uint64_t H = (uint64_t)DPU_MRAM_HEAP_POINTER;
     const uint32_t mode = EW_CTX.mode, rows = EW_CTX.rows, M = EW_CTX.M;
@@ -44,7 +46,7 @@ int main(void)
         if (mode == EW_SMUL)
         {
             mram_read((__mram_ptr void const *)(H + EW_CTX.off_s), g_s, rows * 8);
-            if (EW_CTX.shoup)
+            if (EW_CTX.shoup && !HEPIM_HWMUL)
                 mram_read((__mram_ptr void const *)(H + EW_CTX.off_ss), g_ss, rows * 8);
         }
     }
@@ -113,7 +115,7 @@ int main(void)
             RD(EW_CTX.off_a0, a0);
             RD(EW_CTX.off_a1, a1);
             RD(EW_CTX.off_b0, b0);
-            if (EW_CTX.shoup)
+            if (EW_CTX.shoup && !HEPIM_HWMUL)
             {
                 RD(EW_CTX.off_bs, b1);
                 for (uint32_t i = 0; i < EW_BS; i++)
@@ -140,7 +142,7 @@ int main(void)
             const uint64_t s = g_s[r];
             RD(EW_CTX.off_a0, a0);
             RD(EW_CTX.off_a1, a1);
-            if (EW_CTX.shoup)
+            if (EW_CTX.shoup && !HEPIM_HWMUL)
             {
                 const uint64_t ss = g_ss[r];
                 for (uint32_t i = 0; i < EW_BS; i++)
@@ -184,5 +186,6 @@ int main(void)
     }
     EW_MRAM_BYTES[tid] = bytes;
     barrier_wait(&ew_barrier);
+    KCYC_END();
     return 0;
 }

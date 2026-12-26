@@ -1,5 +1,6 @@
 # Sourced by every UPMEM experiment script.
 #   OUT              output directory (default: out/<script name>)
+#   TIMING_ONLY      set for kernels that compute wrong results on purpose, to skip the correctness checks
 #   HEPIM_BAD_RANKS  comma-separated faulty DPU ranks of your system (default: none)
 set -uo pipefail
 : "${UPMEM_HOME:?UPMEM_HOME is not set. Run: source <upmem-sdk>/upmem_env.sh}"
@@ -16,7 +17,7 @@ run() {
     echo "[$(date +%T)] $name"
     if ! env "$@" > "$OUT/$name.csv" 2> "$OUT/$name.err"; then
         echo "  failed, see $OUT/$name.err" >&2; FAILED=1
-    elif grep -q 'FAIL' "$OUT/$name.csv"; then
+    elif [ -z "${TIMING_ONLY:-}" ] && grep -q 'FAIL' "$OUT/$name.csv"; then
         echo "  a correctness check reported FAIL, see $OUT/$name.csv" >&2; FAILED=1
     fi
 }

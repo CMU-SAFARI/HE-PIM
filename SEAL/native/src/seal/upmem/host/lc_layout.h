@@ -22,6 +22,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include <map>
+#include <string>
 #include "seal/ciphertext.h"
 #include "seal/context.h"
 #include "seal/modulus.h"
@@ -73,7 +75,25 @@ void release();
        output use SEAL's order, and the results equal SEAL's bit for bit. */
 void ntt(
     const std::vector<std::uint64_t *> &polys, const std::vector<const util::NTTTables *> &tabs, bool inverse,
-    std::size_t hint);
+    std::size_t hint, const std::vector<const std::uint64_t *> *src = nullptr);
+/* With src, polys[j] receives the transform of src[j] (out of place); src[j] may equal polys[j]. */
+/* Persistent host scratch buffer `id` of at least `words` words (not cleared), so that the
+       large per-call buffers of key switching are allocated once per process */
+std::uint64_t *scratch(int id, std::size_t words);
+
+enum
+{
+    SCR_MODUP_T = 0,
+    SCR_MODUP_R,
+    SCR_KSOP,
+    SCR_ACC0,
+    SCR_ACC1,
+    SCR_DIV_T,
+    SCR_DIV_HQ,
+    SCR_BC_PART,
+    SCR_BC_FULL,
+    SCR_N
+};
 
 /* Element-wise ops on limb rows. Row r holds two operand limbs a0, a1
        (overwritten with the result), second operands b0, b1, the modulus and a
@@ -84,6 +104,7 @@ struct Row
     std::uint64_t *a0 = nullptr, *a1 = nullptr;
     const std::uint64_t *b0 = nullptr, *b1 = nullptr;
     std::uint64_t *o2 = nullptr;
+    std::uint64_t *d0 = nullptr, *d1 = nullptr; /* optional destinations of a0, a1 (default: in place) */
     const Modulus *q = nullptr;
     std::uint64_t s = 0;
 };
@@ -119,12 +140,12 @@ void bconv(
 struct KsOperand
 {
     std::size_t rns = 0, decomp = 0, N = 0, k = 0, M = 0;
-    std::vector<std::uint64_t> buf; /* [I][s][J][M] */
+    std::uint64_t *buf = nullptr; /* [I][s][J][M], scratch SCR_KSOP (one operand alive at a time) */
     KsOperand(std::size_t rns, std::size_t decomp, std::size_t N, std::size_t hint);
     /* copy the N coefficients of digit J for output modulus I into place */
     void scatter(std::size_t I, std::size_t J, const std::uint64_t *full);
 
-    const std::uint64_t *slice(std::size_t I, std::size_t s) const { return buf.data() + (I * k + s) * decomp * M; }
+    const std::uint64_t *slice(std::size_t I, std::size_t s) const { return buf + (I * k + s) * decomp * M; }
 };
 
 /* acc0[I*N..], acc1[I*N..] = sum_J op[I][J] * key[J].data(c)[key_index[I]] mod qs[I],
@@ -165,8 +186,71 @@ struct Stats
     double xchg_ms = 0, perm_ms = 0;
     std::uint64_t xchg_bytes = 0, perm_bytes = 0;
     std::uint64_t xfer_bytes = 0; /* bytes moved between host and MRAM, summed over DPUs */
+    /* Breakdown for Section VII. Every copy between host memory and MRAM is
+           charged to one category (CAT_*): its time, bytes summed over DPUs,
+           and number of copies. CAT_INIT holds the copies to the DPUs before
+           the first kernel launch after op_start(). */
+    double cat_ms[6] = {};
+    std::uint64_t cat_bytes[6] = {}, cat_copies[6] = {};
+    std::uint64_t launches = 0;
+    /* CPU rearrangement of the exchanges: within a limb (NTT transpose, host
+           automorphism of key-switching digits) and across limbs (ModUp digit
+           and ModDown last-limb replication, base-conversion partial sums) */
+    double rearr_intra_ms = 0, rearr_cross_ms = 0;
+    /* rearr_stage_ms: reordering of staged data between SEAL's layout and the
+           slice layout (NTT inputs and outputs, key-switching operand packing);
+           rearr_buf_ms: allocating and clearing the host buffers of the exchanges
+           across limbs (digit replicas, base-conversion partial sums) */
+    double rearr_stage_ms = 0, rearr_buf_ms = 0;
+    double key_host_ms = 0; /* CPU time preparing streamed keys (slice layout, Shoup factors) */
+    /* with HEPIM_COUNT_CYCLES=1: kernel body time measured on the DPUs (support/kcycles.h),
+           summed over launches: of the slowest DPU (body_ms) and the mean DPU (body_mean_ms),
+           and the host time spent reading the counters back (cyc_read_ms) */
+    double body_ms = 0, body_mean_ms = 0, cyc_read_ms = 0;
+    std::uint64_t route_bytes = 0; /* automorphism slice routing done by the result pull */
+    /* with HEPIM_COUNT_OPS=1 and the _cnt kernels: modular multiplications and
+           additions/subtractions summed over DPUs, and the maximum per DPU */
+    std::uint64_t mul_ops = 0, add_ops = 0, mul_ops_max = 0, add_ops_max = 0;
 };
 
+/* copy categories of Stats::cat_* */
+enum
+{
+    CAT_STAGE = 0,
+    CAT_INTRA,
+    CAT_CROSS,
+    CAT_KEY,
+    CAT_TABLE,
+    CAT_INIT,
+    CAT_N
+};
+
+/* Scoped category for the copies issued inside it (default CAT_STAGE). */
+struct CatScope
+{
+    int prev;
+    explicit CatScope(int c);
+    ~CatScope();
+};
+
+/* Scoped category for the operand pushes of ntt() and ew() only (the a0,
+       a1 operands), e.g. CAT_CROSS when the operands are limb copies that a
+       network would deliver from other DPUs. */
+struct InCatScope
+{
+    int prev;
+    explicit InCatScope(int c);
+    ~InCatScope();
+};
+
+/* Start of a timed operation: the pushes before its first launch are
+       charged to CAT_INIT (setup time). */
+void op_start();
+/* Median wall time (ms) of one launch of an empty kernel on the current
+       DPU set, over `reps` launches; p10 and p90 are returned too. */
+double launch_overhead_ms(int reps, double *p10 = nullptr, double *p90 = nullptr);
 Stats &stats();
+/* launch time (ms) and launches per DPU kernel name, cumulative */
+const std::map<std::string, std::pair<double, std::uint64_t>> &kernel_times();
 std::uint32_t pool_dpus();
 }}}} // namespace seal::upmem::upmem_backend::lc
