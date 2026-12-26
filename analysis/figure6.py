@@ -40,8 +40,9 @@ def gpu_values():
     for fam, name in (("phantom", "phantom_25.csv"), ("cheddar", "cheddar_lv24.csv")):
         d = data.gpu(name)
         vals["cadd_x", fam], vals["scalarmul_x", fam] = gpu_batch(d, 3), gpu_batch(d, 4)
-        vals["conv32", fam], vals["evalmod", fam] = d["conv32"] / 1e3, d["evalmod"] / 1e3
+        vals["evalmod", fam] = d["evalmod"] / 1e3
         vals["bconv", fam] = data.gpu(name.replace(fam, fam + "_bconv"))["bconv"] / 1e3
+    vals["conv32", "phantom"], vals["conv32", "cheddar"] = data.gpu_conv("phantom_nexus") / 1e3, data.gpu_conv("cheddar") / 1e3
     vals["evalmod", "phantom"] = data.gpu("phantom_evalmod59_25.csv")["evalmod"] / 1e3
     for w in ("cadd_x", "scalarmul_x"):
         vals[w, "pim2048"] = data.elementwise(w)

@@ -11,6 +11,10 @@ latency() {   # Tables 4 and 5, Figure 6(a). Cheddar level 24 holds 25 limbs.
     $PH kernels 25 > "$OUT/phantom_25.csv";          $CH kernels 24 > "$OUT/cheddar_lv24.csv"
     ONLY=bconv $PH kernels 25 > "$OUT/phantom_bconv_25.csv"
     ONLY=bconv $CH kernels 24 > "$OUT/cheddar_bconv_lv24.csv"
+    { for r in 1 2 3; do for w in conv32 conv32_hoist; do
+        REPS=20 ONLY=$w $PH kernels 25 | sed -n 's/^row/phantom_nexus,row/p'
+        REPS=20 ONLY=$w $CH kernels 24 | sed -n 's/^row/cheddar,row/p'
+    done; done; } > "$OUT/conv32_hoist.csv"
     # at a scale of 2^50, PolyEval on Phantom no longer decodes correctly after two rescales
     PH_SCALE_BITS=59 REPS=5 ONLY=evalmod $PH kernels 25 > "$OUT/phantom_evalmod59_25.csv"
 }

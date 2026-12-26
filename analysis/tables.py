@@ -90,6 +90,7 @@ def table5():
     ph, ch = data.gpu("phantom_25.csv"), data.gpu("cheddar_lv24.csv")
     ph["bconv"], ch["bconv"] = data.gpu("phantom_bconv_25.csv")["bconv"], data.gpu("cheddar_bconv_lv24.csv")["bconv"]
     ph["evalmod"] = data.gpu("phantom_evalmod59_25.csv")["evalmod"]
+    ph["conv32"], ch["conv32"] = data.gpu_conv("phantom_nexus"), data.gpu_conv("cheddar")
     body = [[n, ms(pim[w]["total"])] + split(pim[w]) + [ms(seal[w]), ms(ph[w], 2), ms(ch[w], 2)]
             for n, w in (("BasisExt", "bconv"), ("Relinearization", "prim_relin"), ("HRot", "prim_rotate"),
                          ("HMult", "prim_hmult"), ("Conv 32x32", "conv32"), ("PolyEval", "evalmod"))]

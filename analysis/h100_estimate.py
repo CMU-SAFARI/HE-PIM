@@ -48,7 +48,7 @@ WL = {
     'hmult': ('cheddar_prim_hmult_lv24.csv', 1.56),
     'relin': ('cheddar_prim_relin_lv24.csv', 1.23),
     'hrot': ('cheddar_prim_rotate_lv24.csv', 1.23),
-    'conv32': ('cheddar_prim_rotate_lv24.csv', 152.69),   # no Conv profile: Conv is dominated by its 58 rotations
+    'conv32': ('cheddar_prim_rotate_lv24.csv', 69.42),   # no Conv profile: Conv is dominated by its 58 rotations
     'polyeval': ('cheddar_evalmod_lv24.csv', 4.07),
     'basisext': ('cheddar_prim_relin_lv24.csv', 0.66),   # no ModUp profile: key switching kernels
     'hadd': ('cheddar_prim_hadd_lv24.csv', 0.04),

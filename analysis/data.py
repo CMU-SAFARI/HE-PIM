@@ -89,6 +89,13 @@ def gpu(name):
     return out
 
 
+def gpu_conv(library):
+    """median latency (ms) of the 32x32 Conv with hoisting. library: phantom_nexus or cheddar"""
+    with open(path("gpu", "conv32_hoist.csv")) as f:
+        runs = [line.strip().split(",") for line in f if not line.startswith("#")]
+    return statistics.median(float(r[5]) for r in runs if r[0] == library and r[2] == "conv32_hoist")
+
+
 # Conv at image sizes beyond 32x32
 def bsgs(t):
     t1 = math.ceil(math.sqrt(t))

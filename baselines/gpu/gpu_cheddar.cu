@@ -20,6 +20,7 @@
    CSV on stdout: row,<workload>,limbs,gpu,ms,check
               or  tab2,<op>,limbs,gpu,median_ms,min_ms,max_ms,n,median_sync_ms,check */
 #include "UserInterface.h"
+#include "extension/Hoist.h"
 #include <cuda_runtime.h>
 #include <cuda_profiler_api.h>
 #include <algorithm>
@@ -282,7 +283,22 @@ int main(int argc, char **argv)
         ctx->encoder_.Decode(r, q);
         double e = 0;
         for (int i = 0; i < 1024; i++)
-            e = max(e, fabs(r[i].real() - expect(i)));
+        {
+            const double d = fabs(r[i].real() - expect(i));
+            if (!(d <= 1e300))
+                return (double)INFINITY; /* NaN */
+            e = max(e, d);
+        }
+        if (getenv("DBG"))
+            fprintf(stderr, "[cheddar] slot 0: %.6f, expected %.6f\n", r[0].real(), expect(0));
+        return e;
+    };
+
+    /* slot s of Conv: the sum over the T diagonals d of w_d * v[s + d] */
+    auto conv_expect = [&](int s) {
+        double e = 0;
+        for (int d = 0; d < T; d++)
+            e += 0.01 * (d % t1 + 1) * v[(s + d) % slots].real();
         return e;
     };
 
@@ -321,7 +337,23 @@ int main(int argc, char **argv)
             for (int j = 1; j < t2; j++)
                 ctx->Add(out, out, giants[j]);
         },
-        nullptr);
+        [&] { return err(out, conv_expect); });
+
+    /* conv32_hoist: the same Conv with Cheddar's own HoistHandler (double hoisting: one ModUp for all
+       baby steps, no ModDown before the final one). Its final ModDown includes the rescale. */
+    if (want("conv32_hoist"))
+    {
+        PlainHoistMap map;
+        for (int d = 0; d < T; d++)
+            map[d / t1 * t1][d % t1] = Message(slots, Complex(0.01 * (d % t1 + 1), 0));
+        HoistHandler<word> hoist(ctx, map, level, scale_at(level));
+        EvkRequest req;
+        hoist.AddRequiredRotations(req);
+        ui.PrepareRotationKey(req);
+        Ct y;
+        measure(
+            "conv32_hoist", [&] { hoist.Evaluate(ctx, y, ct, ui.GetEvkMap()); }, [&] { return err(y, conv_expect); });
+    }
 
     const vector<double> ROOTS{ 0.3, -0.6, 1.1, 0.2 };
     measure(

@@ -22,6 +22,16 @@ The last column of a check is `PASS` when the output matches SEAL. `pim/figure5_
 - **`prim_rescale` and `prim_hmult` (36 rows).** The operation is correct. The benchmark that wrote these files evaluated the check before the operation. The benchmark in this repository runs them in the right order, and the runs in `pim/table5` pass.
 - **`evalmod` at 27 limbs with 1024 DPUs, 28 limbs with 512 DPUs, and 30 limbs with 1024 DPUs (3 rows).** A key overlapped a scratch buffer in MRAM. We fixed the backend and repeated these three configurations. `pim/figure5_scaling/rerun` has the correct runs, which `analysis/data.py` uses.
 
+## Conv on the GPU
+
+`gpu/conv32_hoist.csv` holds Conv on Phantom and Cheddar, measured on an A100 PCIe (80 GB) with CUDA 12.8. Each row is the median of 20 runs, and the first column names the library. The paper reports the median of the three `conv32_hoist` rows of `phantom_nexus` and of `cheddar`.
+
+- **`conv32_hoist`** shares one ModUp across the baby-step rotations, as the PIM backend does. Phantom has no function for this, so `gpu_phantom.cu` builds it from the key-switching functions of the library. Cheddar uses its own `HoistHandler`.
+- **`conv32`** performs a complete key switching for every rotation. The paper does not use it.
+- **`phantom_random_keys`** is Phantom with a corrected random number generator. The copy in NEXUS sets the uniform part of every key and encryption to 1 (see the FIXME in `src/prng.cu`), which is not secure. The latency differs by less than 1%.
+
+The `conv32` row of `gpu/phantom_25.csv` is an older run without a check of the output. `add_many` of Phantom overflows when it adds more than 16 ciphertexts under a 60-bit prime, so the output of that run is wrong. `gpu_phantom.cu` now adds at most 16 ciphertexts per call. The latency changes by about 1%.
+
 ## Future PIM systems
 
 `future/designs.csv` holds the latencies of Figure 7. `analysis/design_model.py` computes the PIM designs from the output of `experiments/figure7_future.sh`. Each design adds one change to the design above it.
