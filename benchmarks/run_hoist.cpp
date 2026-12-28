@@ -62,5 +62,6 @@ int main()
     cout << "Hoisted rotations {1,2,3}: ModUp computed 1x (shared), rotations=" << steps.size() << "\n";
     cout << "  max |decode(hoisted)-decode(SEAL rotate)| over steps = " << maxerr << "\n";
     cout << "  max raw-data mismatches vs SEAL over steps = " << (size_t)maxbit << "\n";
-    return (maxerr < 1e-6) ? 0 : 2;
+    /* the noise of one SEAL rotation reaches 2e-6 with these parameters, and it differs for every key */
+    return (maxerr < 1e-5) ? 0 : 2;
 }
