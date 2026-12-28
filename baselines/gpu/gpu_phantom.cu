@@ -170,6 +170,8 @@ int main(int argc, char **argv)
          intt       nwt_2d_radix8_backward_inplace on each of the 2 polynomials
          pmul       multiply_plain_inplace (multiply_rns_poly per polynomial), the scale is
                     reset before each call so it does not grow
+         hadd       add_inplace of two ciphertexts
+         cmul       multiply_inplace of two ciphertexts, into three polynomials
          automorph  PhantomGaloisTool::apply_galois_ntt (apply_galois_ntt_permutation kernel)
                     of one polynomial (c0), rotation by one slot, out of place, no key switching
          bconv      DBaseConverter::bConv_BEHZ (bconv_mult_unroll2_kernel +
@@ -185,9 +187,12 @@ int main(int argc, char **argv)
         cudaEventCreate(&e0);
         cudaEventCreate(&e1);
         printf("#tab2,workload,limbs,gpu,median_ms,min_ms,max_ms,n,median_sync_ms,check\n");
-        auto stats = [&](const char *w, function<void()> f, function<double()> check) {
+        auto stats = [&](
+                         const char *w, function<void()> f, function<double()> check,
+                         function<void()> prepare = [] {}) {
             if (!want(w))
                 return;
+            prepare(); /* not timed */
             f();
             cudaDeviceSynchronize();
             vector<double> te, th;
@@ -197,6 +202,7 @@ int main(int argc, char **argv)
             for (int i = 0; i < r; i++)
             {
                 float ms;
+                prepare();
                 cudaEventRecord(e0, s);
                 f();
                 cudaEventRecord(e1, s);
@@ -206,6 +212,8 @@ int main(int argc, char **argv)
             }
             for (int i = 0; i < r; i++)
             {
+                prepare();
+                cudaDeviceSynchronize();
                 double t0 = now_ms();
                 f();
                 cudaDeviceSynchronize();
@@ -249,6 +257,40 @@ int main(int argc, char **argv)
                 multiply_plain_inplace(context, pm, pts[0]);
             },
             nullptr);
+        /* checks: mismatches against the host */
+        auto host = [&](const PhantomCiphertext &a) {
+            cudaStreamSynchronize(s);
+            vector<uint64_t> h(a.size() * rc);
+            cudaMemcpy(h.data(), a.data(), h.size() * 8, cudaMemcpyDeviceToHost);
+            return h;
+        };
+        PhantomCiphertext sum = ct, prod;
+        stats(
+            "hadd", [&] { add_inplace(context, sum, ct); },
+            [&] {
+                const auto before = host(sum), a = host(ct);
+                add_inplace(context, sum, ct);
+                const auto after = host(sum);
+                size_t bad = 0;
+                for (size_t k = 0; k < 2 * rc; k++)
+                    bad += after[k] != (before[k] + a[k]) % chain[k % rc / N].value();
+                return (double)bad;
+            });
+        stats(
+            "cmul", [&] { multiply_inplace(context, prod, ct); },
+            [&] {
+                const auto a = host(ct), c3 = host(prod);
+                size_t bad = 0;
+                for (size_t k = 0; k < rc; k++)
+                {
+                    const unsigned __int128 q = chain[k / N].value(), a0 = a[k], a1 = a[rc + k];
+                    bad += c3[k] != (uint64_t)(a0 * a0 % q);
+                    bad += c3[rc + k] != (uint64_t)(2 * (a0 * a1 % q) % q);
+                    bad += c3[2 * rc + k] != (uint64_t)(a1 * a1 % q);
+                }
+                return (double)bad;
+            },
+            [&] { prod = ct; });
 
         auto &gt = context.key_galois_tool_;
         const uint32_t elt = gt->get_elt_from_step(1);

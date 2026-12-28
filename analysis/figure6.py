@@ -39,6 +39,9 @@ def gpu_values():
     pim = data.table5_pim()
     for fam, name in (("phantom", "phantom_25.csv"), ("cheddar", "cheddar_lv24.csv")):
         d = data.gpu(name)
+        if fam == "phantom":  # the prim_ rows of Phantom include the copy of a ciphertext, the tab2 rows do not
+            ops = data.operations("gpu", "phantom_operations_25.csv")
+            d.update({f"prim_{op}": ops[op] for op in ("hadd", "pmul", "cmul")})
         vals["cadd_x", fam], vals["scalarmul_x", fam] = gpu_batch(d, 3), gpu_batch(d, 4)
         vals["evalmod", fam] = d["evalmod"] / 1e3
         vals["bconv", fam] = data.gpu(name.replace(fam, fam + "_bconv"))["bconv"] / 1e3

@@ -67,16 +67,16 @@ def table4():
     t5, seal = data.table5_pim(), data.cpu(25)
     seal_op = data.operations("cpu", "operations_25.csv")
     ph_op, ch_op = data.operations("gpu", "phantom_operations_25.csv"), data.operations("gpu", "cheddar_operations_lv24.csv")
-    ph, ch = data.gpu("phantom_25.csv"), data.gpu("cheddar_lv24.csv")
+    ch = data.gpu("cheddar_lv24.csv")
     traffic = lambda op, f="mram_all.csv": data.timing(f"table4/{f}", op)[0]["mram"] / MIB
     own = lambda files, op: data.median_run(data.timing(f"table4/{files}", op))
     body = []
     for name, pim, mram, c, p, k in (
             ("NTT", own("ntt_p*.csv", "ntt"), traffic("ntt"), seal_op["ntt"], ph_op["ntt"], ch_op["ntt"]),
             ("INTT", own("ntt_p*.csv", "intt"), traffic("intt"), seal_op["intt"], ph_op["intt"], ch_op["intt"]),
-            ("HAdd", t5["prim_hadd"], traffic("hadd"), seal["prim_hadd"], ph["prim_hadd"], ch["prim_hadd"]),
+            ("HAdd", t5["prim_hadd"], traffic("hadd"), seal["prim_hadd"], ph_op["hadd"], ch["prim_hadd"]),
             ("PMul", t5["prim_pmul"], traffic("pmul"), seal_op["pmul"], ph_op["pmul"], ch_op["pmul"]),
-            ("CMul", t5["prim_cmul"], traffic("cmul"), seal["prim_cmul"], ph["prim_cmul"], ch["prim_cmul"]),
+            ("CMul", t5["prim_cmul"], traffic("cmul"), seal["prim_cmul"], ph_op["cmul"], ch["prim_cmul"]),
             ("Automorphism", own("automorph_p*.csv", "automorph"), traffic("automorph", "mram_automorph.csv"),
              seal_op["automorph"], ph_op["automorph"], ch_op["automorph"]),
             ("BConv", own("bconv_p*.csv", "bconv_KL"), traffic("bconv_KL"), seal_op["bconv"], ph_op["bconv"], None)):

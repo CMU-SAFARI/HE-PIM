@@ -31,7 +31,7 @@ The names in the code differ from those in the paper for four workloads. `bconv`
 |---|---|
 | PIM | 20 UPMEM modules with 2560 DPUs at 350 MHz, 2 Intel Xeon Silver 4215, 256 GB DDR4, UPMEM SDK 2023.1.0 |
 | CPU | One core of an AMD EPYC 7742, 1 TB DDR4 |
-| GPU | NVIDIA A100 PCIe with 80 GB, CUDA 12.2 (12.8 for Conv) |
+| GPU | NVIDIA A100 PCIe with 80 GB, CUDA 12.2 (12.8 for Conv and Table 4 on Phantom) |
 
 Three of the 40 ranks of our PIM system have faulty DPUs, so our runs set `HEPIM_BAD_RANKS=0,37,39`. A budget of 2048 DPUs needs at least 32 working ranks.
 

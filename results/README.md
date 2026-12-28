@@ -56,6 +56,8 @@ The `conv32` row of `gpu/phantom_25.csv` is an older run without a check of the 
 
 ## Element-wise operations on the GPU
 
+The paper reports HAdd, PMul, and CMul on Phantom from the `tab2` rows of `gpu/phantom_operations_25.csv`, which exclude the copy of the ciphertext that an operation overwrites. The `prim_hadd`, `prim_pmul`, and `prim_cmul` rows of `gpu/phantom_25.csv` include this copy. Cheddar writes its results to a separate ciphertext and performs no copy.
+
 The GPU latencies of CAdd and ScalarMul in Figure 6(a) are modeled. DRAM bandwidth limits both operations, so `analysis/figure6.py` multiplies the bytes they move by the time per byte of the measured HAdd, PMul, and CMul.
 
 ## Future PIM systems
