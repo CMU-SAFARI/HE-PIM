@@ -10,7 +10,7 @@ CORE="${CORE:-$(taskset -cp $$ | sed 's/.*: *//; s/[,-].*//')}"
 one() { OMP_NUM_THREADS=1 numactl --physcpubind="$CORE" --localalloc "$@"; }
 
 latency() {     # Tables 4 and 5, Figure 5
-    one "$BIN/cpu_paper" tab2 25 > "$OUT/operations_25.csv"
+    for r in 1 2 3; do REPS=31 one "$BIN/cpu_paper" tab2 25 > "$OUT/operations_25_r$r.csv"; done
     for L in 25 26 27 28 29 30; do one "$BIN/cpu_paper" kernels $L > "$OUT/kernels_$L.csv"; done
 }
 counters() {    # Table 1. The events are those of AMD Zen 2; perf counts only the measured runs.

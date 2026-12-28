@@ -81,8 +81,9 @@ def cpu(limbs):
 
 
 def operations(*parts):
-    """tab2 mode of the baselines: operation -> median ms"""
-    return {r[1]: float(r[4]) for r in rows(path(*parts), "tab2")}
+    """tab2 mode of the baselines: operation -> median ms, over all files that match"""
+    runs = [{r[1]: float(r[4]) for r in rows(p, "tab2")} for p in glob.glob(path(*parts))]
+    return {op: statistics.median(r[op] for r in runs) for op in runs[0]}
 
 
 def gpu(name):

@@ -1,6 +1,7 @@
 """Prints Tables 1, 4, and 5 of the paper from the raw measurements. Usage: python3 analysis/tables.py"""
 import collections
 import csv
+import glob
 import io
 import statistics
 
@@ -26,15 +27,17 @@ def split(v):
 
 # Table 1
 def cpu_counters(w):
-    ev = {}
-    for line in open(data.path("cpu", "counters", f"{w}_25.perf")):
+    # HAdd and CMul have one file per group of events
+    ev, files = {}, sorted(glob.glob(data.path("cpu", "counters", f"{w}_25*.perf")))
+    for line in (line for f in files for line in open(f)):
         f = line.strip().split(",")
         if len(f) > 3 and f[0][:1].isdigit():
             ev[f[2]] = float(f[0])
-    latency = float(data.rows(data.path("cpu", "counters", f"{w}_25.csv"), "row")[0][4]) / 1e3
+    r = data.rows(files[0].replace(".perf", ".csv"))[0]
+    latency, runs = float(r[4]) / 1e3, int(r[7]) if r[0] == "tab2" else 3
     refills = ("ls_refills_from_sys.ls_mabresp_lcl_dram", "ls_refills_from_sys.ls_mabresp_rmt_dram",
                "ls_hw_pf_dc_fill.ls_mabresp_lcl_dram", "ls_hw_pf_dc_fill.ls_mabresp_rmt_dram", "l2_pf_miss_l2_l3")
-    dram = 64 * sum(ev[e] for e in refills) / 3  # bytes, three measured runs
+    dram = 64 * sum(ev[e] for e in refills) / runs  # bytes
     return [f"{ev['instructions'] / ev['cycles']:.2f}", f"{dram / GIB:.2f}", f"{dram / 1e9 / latency:.1f}"]
 
 
@@ -57,15 +60,16 @@ def gpu_counters(name):
 def table1():
     ops = [("HAdd", "prim_hadd"), ("CMul", "prim_cmul"), ("Relinearization", "prim_relin"), ("HRot", "prim_rotate"),
            ("HMult", "prim_hmult"), ("PolyEval", "evalmod")]
-    body = [[n] + cpu_counters(w) + gpu_counters(f"phantom_{w}_25.csv") + gpu_counters(f"cheddar_{w}_lv24.csv") for n, w in ops]
+    cpu = {"prim_hadd": "hadd", "prim_cmul": "cmul"}
+    body = [[n] + cpu_counters(cpu.get(w, w)) + gpu_counters(f"phantom_{w}_25.csv") + gpu_counters(f"cheddar_{w}_lv24.csv") for n, w in ops]
     show("Table 1: cache behavior of the CPU (SEAL), Phantom (Ph.), and Cheddar (Ch.) at 25 limbs. GB is 2^30 bytes, GB/s is 10^9 bytes/s.",
          ["Operation", "CPU IPC", "CPU GB", "CPU GB/s", "Ph. GB", "Ph. L2 %", "Ph. GB/s", "Ch. GB", "Ch. L2 %", "Ch. GB/s"], body)
 
 
 # Tables 4 and 5
 def table4():
-    t5, seal = data.table5_pim(), data.cpu(25)
-    seal_op = data.operations("cpu", "operations_25.csv")
+    t5 = data.table5_pim()
+    seal_op = data.operations("cpu", "operations_25_r*.csv")
     ph_op, ch_op = data.operations("gpu", "phantom_operations_25.csv"), data.operations("gpu", "cheddar_operations_lv24.csv")
     ch = data.gpu("cheddar_lv24.csv")
     traffic = lambda op, f="mram_all.csv": data.timing(f"table4/{f}", op)[0]["mram"] / MIB
@@ -74,9 +78,9 @@ def table4():
     for name, pim, mram, c, p, k in (
             ("NTT", own("ntt_p*.csv", "ntt"), traffic("ntt"), seal_op["ntt"], ph_op["ntt"], ch_op["ntt"]),
             ("INTT", own("ntt_p*.csv", "intt"), traffic("intt"), seal_op["intt"], ph_op["intt"], ch_op["intt"]),
-            ("HAdd", t5["prim_hadd"], traffic("hadd"), seal["prim_hadd"], ph_op["hadd"], ch["prim_hadd"]),
+            ("HAdd", t5["prim_hadd"], traffic("hadd"), seal_op["hadd"], ph_op["hadd"], ch["prim_hadd"]),
             ("PMul", t5["prim_pmul"], traffic("pmul"), seal_op["pmul"], ph_op["pmul"], ch_op["pmul"]),
-            ("CMul", t5["prim_cmul"], traffic("cmul"), seal["prim_cmul"], ph_op["cmul"], ch["prim_cmul"]),
+            ("CMul", t5["prim_cmul"], traffic("cmul"), seal_op["cmul"], ph_op["cmul"], ch["prim_cmul"]),
             ("Automorphism", own("automorph_p*.csv", "automorph"), traffic("automorph", "mram_automorph.csv"),
              seal_op["automorph"], ph_op["automorph"], ch_op["automorph"]),
             ("BConv", own("bconv_p*.csv", "bconv_KL"), traffic("bconv_KL"), seal_op["bconv"], ph_op["bconv"], None)):

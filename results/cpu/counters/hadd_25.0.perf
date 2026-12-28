@@ -1,0 +1,5 @@
+
+1357739700,,cycles,400470310,100.00,,
+5089087608,,instructions,400470310,100.00,,
+33092,,ls_refills_from_sys.ls_mabresp_lcl_dram,400470310,100.00,,
+7147,,ls_refills_from_sys.ls_mabresp_rmt_dram,400470310,100.00,,

@@ -44,6 +44,12 @@ The last column of a check is `PASS` when the output matches SEAL. `pim/figure5_
 
 `conv32_hoist` performs the hoisted Conv of the PIM backend on one CPU core (`baselines/cpu/hoisted_conv.h`). The CPU results of the paper use it. `conv32` performs a complete key switching for every rotation, because SEAL has no hoisted rotation. The paper does not use it. The rows `lola_hoist` and `lenet_hoist` are the two networks with hoisted linear layers. Their other operations are those of `lola` and `lenet`, and the paper reports the hoisted networks.
 
+## Element-wise operations on the CPU
+
+The paper reports the arithmetic operations on the CPU from the `tab2` rows of `cpu/operations_25_r1.csv` to `cpu/operations_25_r3.csv`, as the median of the three files. These rows exclude the copy of the ciphertext that an operation overwrites. The `prim_hadd`, `prim_pmul`, and `prim_cmul` rows of `cpu/kernels_*.csv` include this copy.
+
+`cpu/counters` has two files each for HAdd and CMul, `.0` and `.1`, because the hardware cannot count all events at once. Each file covers 101 runs. The files of the other operations cover three runs.
+
 ## Conv on the GPU
 
 `gpu/conv32_hoist.csv` holds Conv on Phantom and Cheddar, measured on an A100 PCIe (80 GB) with CUDA 12.8. Each row is the median of 20 runs, and the first column names the library. The paper reports the median of the three `conv32_hoist` rows of `phantom_nexus` and of `cheddar`.
