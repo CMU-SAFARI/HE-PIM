@@ -18,7 +18,7 @@ def show(title, head, body):
 
 
 def ms(x, digits=1):
-    return "--" if x is None else f"{x:,.{digits}f}"
+    return "--" if x is None else f"{x + 1e-9:,.{digits}f}"        # 0.045 rounds to 0.05
 
 
 def split(v):
