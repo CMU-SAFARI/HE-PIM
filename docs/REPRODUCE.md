@@ -21,7 +21,7 @@ The version in the table applies to the experiment script. Run the scripts in `b
 | Figure 6(b), LeNet-ReLU | `bootstrapping/` | see `bootstrapping/README.md` | `pim/figure6_lenet`, `cpu/lenet_hoist.csv` | `figure6.py` |
 | §VI, bootstrapping | `bootstrapping/` | see `bootstrapping/README.md` | `pim/bootstrapping` | `tables.py` |
 | Cost of 32-bit and 64-bit modular multiplication | `main` | `benchmarks/modmul_width/build_run.sh` | `pim/modmul_width` | none |
-| Figure 7 | `main` | `experiments/figure7_future.sh` | `future` | `design_model.py`, then `figure7.py` |
+| Figure 7 | `main` | `experiments/figure7_future.sh` | `future/raw`, `future` | `design_model.py`, then `figure7.py` |
 
 The names in the code differ from those in the paper for four workloads. `bconv` is BasisExt, `bconv_KL` is BConv, `evalmod` is PolyEval, and `conv32` is Conv on a 32 x 32 input.
 

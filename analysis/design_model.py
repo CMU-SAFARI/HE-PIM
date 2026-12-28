@@ -1,7 +1,8 @@
 """Model of the future PIM designs in Figure 7, on top of the measured latency components.
 
-Reads the output of experiments/figure7_future.sh (sw.csv, fast.csv, cnt.csv) and writes a file in the format of
+Reads the output of experiments/figure7_future.sh (sw*.csv, fast.csv, cnt.csv) and writes a file in the format of
 results/future/designs.csv, which figure7.py plots. The CPU and GPU rows are copied from results/future/designs.csv.
+Our own measurements are in results/future/raw.
 
 Every design starts from the measured components of an operation and changes only what its hardware changes:
   DPU computation   software kernels, or the _fast kernels, in which every modular multiplication is one instruction
@@ -12,6 +13,7 @@ Communication does not overlap computation, and the time to load and start kerne
 
 Usage: python3 analysis/design_model.py <run directory> <output csv>"""
 import csv
+import glob
 import os
 import statistics
 import sys
@@ -29,20 +31,33 @@ OPS = ("hmult", "conv32", "basisext", "polyeval")
 CIPHERTEXT = 2 * LIMBS * N * 8             # bytes
 
 
-def load(path):
-    """median of every column over the runs of each workload in the output of `seal_paper tables`"""
-    cols, runs = None, {}
-    with open(path) as f:
-        for line in f:
-            p = line.strip().split(",")
-            if p[0] == "#tab":
-                cols = ["tab"] + p[1:]
-            elif p[0] == "tab":
-                r = {k: float(v) for k, v in zip(cols, p) if k not in ("tab", "workload", "ok")}
-                runs.setdefault(p[1], []).append(components(r))
+def load(pattern):
+    """median of every component over the runs of each workload, in all outputs of `seal_paper tables` that match"""
+    runs, last = {}, {}
+    for path in sorted(glob.glob(pattern)):
+        cols, last = None, {}
+        with open(path) as f:
+            for line in f:
+                p = line.strip().split(",")
+                if p[0] == "#tab":
+                    cols = ["tab"] + p[1:]
+                elif p[0] == "tab":
+                    r = components({k: float(v) for k, v in zip(cols, p) if k not in ("tab", "workload", "ok")})
+                    runs.setdefault(p[1], []).append(r)
+                    last.setdefault(p[1], []).append(r)
     if not runs:
-        sys.exit(f"{path} has no 'tab' rows")
-    return {w: {k: statistics.median(r[k] for r in rs) for k in rs[0]} for w, rs in runs.items()}
+        sys.exit(f"{pattern} has no 'tab' rows")
+    medians = lambda rs: {k: statistics.median(r[k] for r in rs) for k in rs[0]}
+    out = {w: medians(rs) for w, rs in runs.items()}
+    for w, m in out.items():
+        # host buffers and the reordering of staged data enter as their share of the CPU rearrangement in the last session
+        share = medians(last[w])
+        buf, reorder = (m["rearr"] * share[k] / share["rearr"] if share["rearr"] else 0.0 for k in ("rearr_buf", "rearr_stage"))
+        m["intra"] = m["intra_copy"] + m["rearr_intra"]
+        m["cross"] = m["cross_copy"] + m["rearr_cross"] + buf
+        m["host"] = m["rearr"] - m["rearr_intra"] - m["rearr_cross"] - buf
+        m["host_stage"] = reorder
+    return out
 
 
 def components(r):
@@ -50,13 +65,11 @@ def components(r):
     dpu = r["body_ms"] or r["launch_ms"]                          # kernel time on the slowest DPU
     setup = r["load_ms"] + r["init_ms"] + r["alloc_ms"] + r["launch_ms"] - dpu
     stage = r["stage_ms"] + r["key_ms"] + r["table_ms"]
-    host = r["total_ms"] - r["cyc_read_ms"] - setup - dpu - stage - r["intra_ms"] - r["cross_ms"]   # CPU rearrangement
-    cross_cpu = r["rearr_cross_ms"] + r["rearr_buf_ms"]
-    return dict(total=dpu + stage + r["intra_ms"] + r["cross_ms"] + host, dpu=dpu, stage=stage,
-                intra=r["intra_ms"] + r["rearr_intra_ms"], cross=r["cross_ms"] + cross_cpu,
-                host=host - r["rearr_intra_ms"] - cross_cpu, host_stage=r["rearr_stage_ms"],
-                copy_ms=r["stage_ms"], copy_b=r["stage_b"], intra_b=r["intra_b"] / 2 + r["perm_b"], cross_b=r["cross_b"],
-                route_b=r["route_b"], mul=r["mul_ops"])
+    rearr = r["total_ms"] - r["cyc_read_ms"] - setup - dpu - stage - r["intra_ms"] - r["cross_ms"]   # CPU rearrangement
+    return dict(total=dpu + stage + r["intra_ms"] + r["cross_ms"] + rearr, dpu=dpu, stage=stage, rearr=rearr,
+                intra_copy=r["intra_ms"], cross_copy=r["cross_ms"], rearr_intra=r["rearr_intra_ms"], rearr_cross=r["rearr_cross_ms"],
+                rearr_buf=r["rearr_buf_ms"], rearr_stage=r["rearr_stage_ms"], copy_ms=r["stage_ms"], copy_b=r["stage_b"],
+                intra_b=r["intra_b"] / 2 + r["perm_b"], cross_b=r["cross_b"], route_b=r["route_b"], mul=r["mul_ops"])
 
 
 def designs(op, sw, fast, cnt):
@@ -76,7 +89,7 @@ def designs(op, sw, fast, cnt):
 def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
-    sw, fast, cnt = (load(os.path.join(sys.argv[1], n + ".csv")) for n in ("sw", "fast", "cnt"))
+    sw, fast, cnt = (load(os.path.join(sys.argv[1], n + ".csv")) for n in ("sw*", "fast", "cnt"))
     per_op = {op: designs(op, sw, fast, cnt) for op in OPS}
     with open(data.path("future", "designs.csv")) as f:
         lines = [l for l in f if not l.startswith("#")]

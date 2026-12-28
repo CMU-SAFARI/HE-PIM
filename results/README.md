@@ -68,7 +68,7 @@ The GPU latencies of CAdd and ScalarMul in Figure 6(a) are modeled. DRAM bandwid
 
 ## Future PIM systems
 
-`future/designs.csv` holds the latencies of Figure 7. `analysis/design_model.py` computes the PIM designs from the output of `experiments/figure7_future.sh`. Each design adds one change to the design above it.
+`future/designs.csv` holds the latencies of Figure 7. `analysis/design_model.py` computes the PIM designs from the output of `experiments/figure7_future.sh`. Each design adds one change to the design above it. `future/raw` has our measurements in this format. `sw_r1.csv` and `sw_r2.csv` are two sessions with the kernels of the backend, `fast.csv` replaces every modular multiplication with one instruction, and `cnt.csv` counts the modular operations. `python3 analysis/design_model.py results/future/raw <output csv>` reproduces the PIM designs of Figure 7 within 0.2%.
 
 | Design | Change |
 |---|---|
