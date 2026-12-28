@@ -18,8 +18,8 @@ The version in the table applies to the experiment script. Run the scripts in `b
 | Figure 5 | `section6` | `experiments/figure5_scaling.sh` | `pim/figure5_scaling`, `cpu` | `figure5.py` |
 | Figure 6(a) | `section6` | `experiments/figure6_elementwise.sh`, `experiments/table5.sh` | `pim/figure6_elementwise`, `gpu` | `figure6.py` |
 | Figure 6(b), LoLA-x² | `section6` | `experiments/figure6_lola.sh`, `baselines/cpu/run.sh lola_hoist` | `pim/figure6_lola`, `cpu` | `figure6.py` |
-| Figure 6(b), LeNet-ReLU | `bootstrapping` | see `nexus/README.md` on that branch | `pim/figure6_lenet`, `cpu/lenet_hoist.csv` | `figure6.py` |
-| §VI, bootstrapping | `bootstrapping` | see `nexus/README.md` on that branch | `pim/bootstrapping` | `tables.py` |
+| Figure 6(b), LeNet-ReLU | `bootstrapping/` | see `bootstrapping/README.md` | `pim/figure6_lenet`, `cpu/lenet_hoist.csv` | `figure6.py` |
+| §VI, bootstrapping | `bootstrapping/` | see `bootstrapping/README.md` | `pim/bootstrapping` | `tables.py` |
 | Cost of 32-bit and 64-bit modular multiplication | `main` | `benchmarks/modmul_width/build_run.sh` | `pim/modmul_width` | none |
 | Figure 7 | `main` | `experiments/figure7_future.sh` | `future` | `design_model.py`, then `figure7.py` |
 

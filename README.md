@@ -39,6 +39,7 @@ We point out next the repository structure and some important folders and files.
 |   |   +-- dpu/
 |   |   +-- host/
 |   |   +-- support/
++-- bootstrapping/
 +-- benchmarks/
 +-- baselines/
 |   +-- cpu/
@@ -51,6 +52,7 @@ We point out next the repository structure and some important folders and files.
 ```
 
 - `SEAL/native/src/seal/upmem/` is the UPMEM backend. `dpu/` has the kernels that run on the DPUs, `host/` has the code that allocates DPUs, moves data, and launches kernels, and `support/` has the headers that both sides share.
+- `bootstrapping/` has the bootstrapping and LeNet-ReLU, with their own copy of the backend. [bootstrapping/README.md](bootstrapping/README.md) explains how to build and run them.
 - `benchmarks/` has the correctness tests, the drivers of the paper's experiments, and a microbenchmark of modular multiplication (`modmul_width/`).
 - `baselines/` has the CPU baseline on SEAL, and the GPU baselines on Phantom and Cheddar.
 - `experiments/` has the scripts that run the experiments of the paper on a UPMEM system.
@@ -60,13 +62,13 @@ The rest of `SEAL/` is SEAL 4.1.2. Our changes to it are limited to `evaluator.{
 
 ### Versions
 
-The paper uses three versions of the backend. Check out the version that belongs to the result you want to reproduce.
+The paper uses three versions of the backend. Use the version that belongs to the result you want to reproduce.
 
 | Version | Used for | Contents |
 |---|---|---|
 | tag `section6` | §V-C and §VI | The characterized backend, unchanged since our measurements. |
-| branch `main` | §VII | Radix-4 NTT, block transfers in base conversion, cycle counters, and the kernels that emulate a hardware multiplier. It is faster than `section6`. Use this version for new work, for the baselines, and for the analysis scripts. |
-| branch `bootstrapping` | Bootstrapping and LeNet-ReLU | The backend with the CKKS bootstrapping of NEXUS. This branch is under GPL-3.0. |
+| `main`, `SEAL/` | §VII | Radix-4 NTT, block transfers in base conversion, cycle counters, and the kernels that emulate a hardware multiplier. It is faster than `section6`. Use this version for new work, for the baselines, and for the analysis scripts. |
+| `main`, `bootstrapping/` | Bootstrapping and LeNet-ReLU | The backend with the CKKS bootstrapping of NEXUS. This directory has its own build and is under GPL-3.0. |
 
 ## Installation
 
@@ -143,7 +145,7 @@ CMake compiles every kernel with `-fno-jump-tables`, because a jump table makes 
 | `HEPIM_NO_SHOUP=1`, `HEPIM_NO_HOIST=1`, `HEPIM_NO_DEFER=1` | Disables Shoup multiplication, hoisted ModUp, or deferred ModDown. |
 | `HEPIM_COUNT_MRAM=1` | Counts the MRAM traffic of the kernels. |
 
-The `main` branch adds `HEPIM_COUNT_CYCLES=1`, which measures the kernel time on the DPUs, `HEPIM_COUNT_OPS=1` with `HEPIM_BIN_SUFFIX=_cnt`, which counts modular operations, and three suffixes that emulate faster hardware. `HEPIM_BIN_SUFFIX=_fast` replaces every modular multiplication with one instruction, `_fn` also removes the modular additions, and `_fnd` also removes the MRAM accesses. These three are for timing and compute wrong results.
+The version in `SEAL/` adds `HEPIM_COUNT_CYCLES=1`, which measures the kernel time on the DPUs, `HEPIM_COUNT_OPS=1` with `HEPIM_BIN_SUFFIX=_cnt`, which counts modular operations, and three suffixes that emulate faster hardware. `HEPIM_BIN_SUFFIX=_fast` replaces every modular multiplication with one instruction, `_fn` also removes the modular additions, and `_fnd` also removes the MRAM accesses. These three are for timing and compute wrong results.
 
 ## Getting Help
 
@@ -151,6 +153,6 @@ If you have any suggestions for improvement, find a bug, or have further questio
 
 ## License
 
-Our code is under the MIT license ([LICENSE](LICENSE)). [THIRD_PARTY.md](THIRD_PARTY.md) lists the licenses of the software that we include, link, or compare against. The branch `bootstrapping` is under GPL-3.0, because it includes code from NEXUS.
+Our code is under the MIT license ([LICENSE](LICENSE)). [THIRD_PARTY.md](THIRD_PARTY.md) lists the licenses of the software that we include, link, or compare against. The directory `bootstrapping/` is under GPL-3.0 ([bootstrapping/LICENSE](bootstrapping/LICENSE)), because it includes code from NEXUS.
 
 The code is a research prototype. Do not use it to protect real data.

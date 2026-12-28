@@ -1,0 +1,11 @@
+build/
+build-cpu/
+/install*/
+/out/
+*.o
+*.a
+*.so
+*.log
+__pycache__/
+.DS_Store
+/figures/

@@ -32,7 +32,7 @@ The last column of a check is `PASS` when the output matches SEAL. `pim/figure5_
 ## Other PIM results
 
 - **`pim/figure5_scaling/convimg_30_64.csv` and `convimg_30_64_r2.csv`** are two runs of Conv on a 64 x 64 input, which take 417 s and 395 s. The paper compares the estimated latency with both.
-- **`pim/figure6_lenet` and `pim/bootstrapping`** come from the programs in `nexus/` on the branch `bootstrapping`. In the bootstrapping results, `pim` rows are latencies in seconds.
+- **`pim/figure6_lenet` and `pim/bootstrapping`** come from the programs in `bootstrapping/`. In the bootstrapping results, `pim` rows are latencies in seconds.
 - **`pim/modmul_width`** has the DPU cycles of one modular multiplication with 32-bit and 64-bit moduli.
 - **`pim/table4`** converts between two bases that share 23 primes in the `bconv_KL` rows. The current program uses distinct primes. On the PIM system, a conversion between distinct primes takes 630 to 660 ms, compared to 650 ms in these files.
 - **BConv in `pim/figure4_layout`** is faster than in `pim/table4`, because the layout study writes the partial sums from the DPUs directly to their final position in host memory, and the backend copies them on the host.
@@ -66,7 +66,7 @@ The GPU latencies of CAdd and ScalarMul in Figure 6(a) are modeled. DRAM bandwid
 
 | Design | Change |
 |---|---|
-| `PIM` | The measured backend of the `main` branch, without the time to load and start kernels |
+| `PIM` | The measured backend in `SEAL/`, without the time to load and start kernels |
 | `Net` | A network within each rank with the bandwidth of PIMnet, 179.2 GB/s per rank |
 | `Mul` | One pipelined 64-bit modular multiplier per DPU |
 | `Benes` | A Beneš network in each rank, 26 GB/s across ranks, 4x CPU-DPU bandwidth, and ciphertexts that stay in MRAM |
