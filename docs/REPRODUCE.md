@@ -8,16 +8,15 @@ Every result has three steps. An experiment script measures it and writes to `ou
 | Table 4 | `section6` | `experiments/table4.sh`, `experiments/table5.sh` | `pim/table4`, `pim/table5` | `tables.py` |
 | Table 5 | `section6` | `experiments/table5.sh` | `pim/table5` | `tables.py` |
 | Tables 4 and 5, CPU | any | `baselines/cpu/run.sh latency` | `cpu` | `tables.py` |
-| Conv and LoLA-x² on the CPU with hoisted rotations | `main` | `baselines/cpu/run.sh conv_hoist lola_hoist` | | |
-| LeNet-ReLU on the CPU with hoisted rotations | `bootstrapping` | see `nexus/README.md` on that branch | | |
+| Conv on the CPU | `main` | `baselines/cpu/run.sh conv_hoist` | `cpu` | `tables.py`, `figure5.py` |
 | Tables 4 and 5, GPU | any | `baselines/gpu/run.sh latency` | `gpu` | `tables.py` |
 | §III, throughput | any | `baselines/cpu/run.sh throughput` | `cpu/throughput` | `tables.py` |
 | Figure 4(a), (b) | `section6` | `experiments/figure4_layout.sh` | `pim/figure4_layout` | `figure4.py` |
 | Figure 4(c), (d) | `section6` | `experiments/figure4_sweeps.sh` | `pim/figure4_sweeps` | `figure4.py` |
 | Figure 5 | `section6` | `experiments/figure5_scaling.sh` | `pim/figure5_scaling`, `cpu` | `figure5.py` |
 | Figure 6(a) | `section6` | `experiments/figure6_elementwise.sh`, `experiments/table5.sh` | `pim/figure6_elementwise`, `gpu` | `figure6.py` |
-| Figure 6(b), LoLA-x² | `section6` | `experiments/figure6_lola.sh`, `baselines/cpu/run.sh lola` | `pim/figure6_lola`, `cpu` | `figure6.py` |
-| Figure 6(b), LeNet-ReLU | `bootstrapping` | see `nexus/README.md` on that branch | `pim/figure6_lenet`, `cpu/lenet.csv` | `figure6.py` |
+| Figure 6(b), LoLA-x² | `section6` | `experiments/figure6_lola.sh`, `baselines/cpu/run.sh lola_hoist` | `pim/figure6_lola`, `cpu` | `figure6.py` |
+| Figure 6(b), LeNet-ReLU | `bootstrapping` | see `nexus/README.md` on that branch | `pim/figure6_lenet`, `cpu/lenet_hoist.csv` | `figure6.py` |
 | §VI, bootstrapping | `bootstrapping` | see `nexus/README.md` on that branch | `pim/bootstrapping` | `tables.py` |
 | Figure 7 | `main` | `experiments/figure7_future.sh` | `future` | `design_model.py`, then `figure7.py` |
 

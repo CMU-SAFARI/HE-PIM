@@ -1,0 +1,8 @@
+#row,workload,limbs,threads,ms_per_op,ops_per_s
+row,convimg64_hoist,30,1,85927.631,0.0116
+step,convimg64_hoist,modup,30,814.142
+step,convimg64_hoist,baby,30,12395.420
+step,convimg64_hoist,inner,30,14471.070
+step,convimg64_hoist,giant,30,58174.325
+step,convimg64_hoist,moddown,30,72.546
+check,convimg64_hoist,30,4.243e-08

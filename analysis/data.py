@@ -72,8 +72,12 @@ def limb_sweep():
 
 # CPU and GPU
 def cpu(limbs):
-    """workload -> ms on one EPYC 7742 core"""
-    return {r[1]: float(r[4]) for r in rows(path("cpu", f"kernels_{limbs}.csv"), "row")}
+    """workload -> ms on one EPYC 7742 core. conv32 is the Conv with hoisting, and conv32_steps holds its parts."""
+    out = {r[1]: float(r[4]) for r in rows(path("cpu", f"kernels_{limbs}.csv"), "row")}
+    hoisted = path("cpu", f"conv32_hoist_{limbs}.csv")
+    out["conv32"] = float(rows(hoisted, "row")[0][4])
+    out["conv32_steps"] = {r[2]: float(r[4]) for r in rows(hoisted, "step")}
+    return out
 
 
 def operations(*parts):
@@ -112,14 +116,12 @@ def ciphertexts(img):
 
 class ConvModel:
     """Conv latency composed from the measured rotations, inner sums, and key transfers, and scaled so that
-    it matches the measured 32x32 Conv"""
+    it matches the measured 32x32 Conv. The CPU model scales each measured part of the hoisted Conv."""
 
     def __init__(self, d, limbs, on_cpu):
         self.conv32 = d["conv32"] if on_cpu else d["conv32"]["total"]
-        if on_cpu:
-            self.rot, self.miss, self.slots = d["prim_rotate"], 0.0, float("inf")
-            self.inner = lambda t1, t2: t1 * t2 * (d["prim_pmul"] + d["prim_hadd"])
-        else:
+        self.steps = d["conv32_steps"] if on_cpu else None
+        if not on_cpu:
             v = {w: x["total"] for w, x in d.items()}
             self.rot = v["prim_rotate"]
             # rotation keys that fit in the 39 MiB key region of a DPU, and the extra latency of one that does not
@@ -138,6 +140,10 @@ class ConvModel:
 
     def _compose(self, t, cts):
         t1, t2 = bsgs(math.ceil(t / cts))
+        if self.steps:
+            s, (b, g) = self.steps, bsgs(diagonals(32))
+            return cts * (s["modup"] + s["baby"] * (t1 - 1) / (b - 1) + s["inner"] * t1 * t2 / (b * g)
+                          + s["giant"] * (t2 - 1) / (g - 1) + s["moddown"])
         keys = (t1 - 1) + (t2 - 1)
         rot = self.rot + (self.miss if keys > self.slots else 0.0)
         return cts * (keys * rot + self.inner(t1, t2))
@@ -167,7 +173,7 @@ def lola():
         ks = [float(r[3]) for r in rows(p, "ks")]
         pim.append((total / 1e3, ks[0] / 1e3 if ks else None))
     total, ks = sorted(pim)[len(pim) // 2]
-    host = [float(r[3]) / 1e3 for p in glob.glob(path("cpu", "lola_r*.csv")) for r in rows(p, "row") if r[2] == "total"]
+    host = [float(r[3]) / 1e3 for p in glob.glob(path("cpu", "lola_hoist_r*.csv")) for r in rows(p, "row") if r[2] == "total"]
     return statistics.median(host), total, ks
 
 
@@ -178,7 +184,7 @@ def lenet():
     totals = [float(r[3]) / 1e3 for r in rows(p, "row") if r[2] == "total"]
     parts = [[float(x) / 1e3 for x in r[2:5]] for r in rows(p, "ks")]
     total, (ks, boot, boot_ks) = sorted(zip(totals, parts))[len(totals) // 2]
-    host = statistics.median(float(r[3]) / 1e3 for r in rows(path("cpu", "lenet.csv"), "row") if r[2] == "total")
+    host = statistics.median(float(r[3]) / 1e3 for r in rows(path("cpu", "lenet_hoist.csv"), "row") if r[2] == "total")
     return host, total, ks, boot, boot_ks
 
 

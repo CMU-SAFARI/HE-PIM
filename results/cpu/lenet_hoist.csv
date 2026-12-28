@@ -1,0 +1,63 @@
+Modulus Raising...
+Subsum...
+Coefftoslot...
+Modular reduction...
+Slottocoeff...
+rep,0
+#row,net,layer,ms
+row,lenet_hoist,conv1,6806.3
+row,lenet_hoist,relu1,1352.7
+row,lenet_hoist,pool1,320.0
+row,lenet_hoist,conv2,9263.1
+row,lenet_hoist,relu2,528.8
+row,lenet_hoist,pool2,84.0
+row,lenet_hoist,fc1,3939.3
+row,lenet_hoist,bootstrap,108154.9
+row,lenet_hoist,relu3,1378.6
+row,lenet_hoist,fc2,3462.5
+row,lenet_hoist,relu4,612.4
+row,lenet_hoist,fc3,774.5
+row,lenet_hoist,total,136677.2
+check,lenet_hoist,2.951e-10,3.303e-05,8.354e-06,PASS,8.337e-03
+Modulus Raising...
+Subsum...
+Coefftoslot...
+Modular reduction...
+Slottocoeff...
+rep,1
+#row,net,layer,ms
+row,lenet_hoist,conv1,6576.3
+row,lenet_hoist,relu1,1279.3
+row,lenet_hoist,pool1,336.3
+row,lenet_hoist,conv2,8975.6
+row,lenet_hoist,relu2,502.1
+row,lenet_hoist,pool2,79.3
+row,lenet_hoist,fc1,3680.9
+row,lenet_hoist,bootstrap,117529.5
+row,lenet_hoist,relu3,1465.2
+row,lenet_hoist,fc2,3308.4
+row,lenet_hoist,relu4,610.5
+row,lenet_hoist,fc3,738.8
+row,lenet_hoist,total,145082.3
+check,lenet_hoist,2.951e-10,3.303e-05,8.354e-06,PASS,8.337e-03
+Modulus Raising...
+Subsum...
+Coefftoslot...
+Modular reduction...
+Slottocoeff...
+rep,2
+#row,net,layer,ms
+row,lenet_hoist,conv1,6617.2
+row,lenet_hoist,relu1,1215.3
+row,lenet_hoist,pool1,314.2
+row,lenet_hoist,conv2,9000.0
+row,lenet_hoist,relu2,466.9
+row,lenet_hoist,pool2,71.7
+row,lenet_hoist,fc1,3612.8
+row,lenet_hoist,bootstrap,105944.4
+row,lenet_hoist,relu3,1403.5
+row,lenet_hoist,fc2,3139.1
+row,lenet_hoist,relu4,595.5
+row,lenet_hoist,fc3,712.8
+row,lenet_hoist,total,133093.5
+check,lenet_hoist,2.951e-10,3.303e-05,8.354e-06,PASS,8.337e-03

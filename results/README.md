@@ -25,7 +25,7 @@ The last column of a check is `PASS` when the output matches SEAL. `pim/figure5_
 
 ## Conv and the networks on the CPU
 
-`conv32` performs a complete key switching for every rotation, because SEAL has no hoisted rotation. The CPU results of the paper use it. `conv32_hoist` performs the hoisted Conv of the PIM backend on one CPU core (`baselines/cpu/hoisted_conv.h`). The rows `lola_hoist` and `lenet_hoist` are the two networks with hoisted linear layers. Their other operations are those of `lola` and `lenet`.
+`conv32_hoist` performs the hoisted Conv of the PIM backend on one CPU core (`baselines/cpu/hoisted_conv.h`). The CPU results of the paper use it. `conv32` performs a complete key switching for every rotation, because SEAL has no hoisted rotation. The paper does not use it. The rows `lola_hoist` and `lenet_hoist` are the two networks with hoisted linear layers. Their other operations are those of `lola` and `lenet`, and the paper reports the hoisted networks.
 
 ## Conv on the GPU
 
