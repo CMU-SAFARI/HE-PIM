@@ -1,13 +1,8 @@
 #include "seal/seal.h"
+#include "seal/upmem/host/upmem_backend.h"
 #include <iostream>
 using namespace std;
 using namespace seal;
-
-namespace seal { namespace upmem { namespace upmem_backend {
-extern uint64_t g_barrett_cyc, g_shoup_cyc;
-void pmult_barrett_cyc(Ciphertext &, const Plaintext &, const SEALContext &);
-void pmult_shoup(Ciphertext &, const Plaintext &, const SEALContext &);
-}}} // namespace seal::upmem::upmem_backend
 
 using namespace seal::upmem::upmem_backend;
 
@@ -17,7 +12,7 @@ int main()
     EncryptionParameters parms(scheme_type::ckks);
     parms.set_poly_modulus_degree(N);
     parms.set_coeff_modulus(CoeffModulus::Create(N, { 60, 40, 40, 40 }));
-    SEALContext context(parms, 64, 128);
+    SEALContext context(parms);
     KeyGenerator keygen(context);
     PublicKey pk;
     keygen.create_public_key(pk);

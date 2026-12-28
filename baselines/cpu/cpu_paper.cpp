@@ -18,8 +18,8 @@
               permutation of a rotation by one slot, both polynomials, no key switching)
 
    Usage: cpu_paper tab2 <limbs>             Table 4 operations on operands already in
-                                             memory, no copy timed (ntt, intt, pmul,
-                                             automorph, bconv; see main); warm-up, then
+                                             memory, no copy timed (ntt, intt, pmul, hadd,
+                                             cmul, automorph, bconv; see main); warm-up, then
                                              REPS runs (default 11), CSV on stdout:
                                              tab2,<op>,limbs,threads,median_ms,min_ms,max_ms,n
           cpu_paper kernels <limbs>          one row per workload (warm-up, then
@@ -363,12 +363,17 @@ static void row(const char *w, size_t limbs, int threads, double ms_per_op, doub
 
 int main(int argc, char **argv)
 {
-    if (argc < 3)
+    const string mode = argc > 1 ? argv[1] : "";
+    const int needed = mode == "tab2" || mode == "kernels" ? 3 : mode == "convimg" ? 4 : mode == "thru" ? 6 : 0;
+    if (!needed || argc < needed)
     {
-        fprintf(stderr, "usage: see header\n");
+        fprintf(
+            stderr, "usage: cpu_paper tab2 <limbs>\n"
+                    "       cpu_paper kernels <limbs>\n"
+                    "       cpu_paper convimg <limbs> <img> [hoist]\n"
+                    "       cpu_paper thru <limbs> <op> <threads> <iters>\n");
         return 1;
     }
-    const string mode = argv[1];
     const size_t limbs = strtoul(argv[2], 0, 0);
     if (mode != "tab2")
         printf("#row,workload,limbs,threads,ms_per_op,ops_per_s\n");
@@ -433,6 +438,8 @@ int main(int argc, char **argv)
              intt       Evaluator::transform_from_ntt_inplace of the same
              pmul       Evaluator::multiply_plain_inplace, ciphertext x plaintext, NTT form
                         (the scale is reset before each call, so it does not grow)
+             hadd       Evaluator::add_inplace of two ciphertexts
+             cmul       Evaluator::multiply_inplace of two ciphertexts, into three polynomials
              automorph  GaloisTool::apply_galois_ntt of one polynomial (c0, L limbs), rotation
                         by one slot, out of place, no key switching
              bconv      BaseConverter::fast_convert_array of c1 in coefficient form from the
@@ -442,13 +449,16 @@ int main(int argc, char **argv)
         const size_t N = E.N, L = E.L, K = E.P.size();
         fprintf(stderr, "[cpu] tab2 L=%zu K=%zu reps=%d\n", L, K, r);
         printf("#tab2,workload,limbs,threads,median_ms,min_ms,max_ms,n\n");
-        auto stats = [&](const char *w, function<void()> f) {
+        auto stats = [&](
+                         const char *w, function<void()> f, function<void()> prepare = [] {}) {
             if (!want(w))
                 return;
+            prepare();
             f();
             vector<double> t;
             for (int i = 0; i < r; i++)
             {
+                prepare(); /* not timed */
                 double t0 = now_ms();
                 f();
                 t.push_back(now_ms() - t0);
@@ -472,6 +482,9 @@ int main(int argc, char **argv)
             y.scale() = E.scale;
             E.ev->multiply_plain_inplace(y, E.pts[0]);
         });
+        Ciphertext sum = E.ct, prod;
+        stats("hadd", [&] { E.ev->add_inplace(sum, E.ct); });
+        stats("cmul", [&] { E.ev->multiply_inplace(prod, E.ct); }, [&] { prod = E.ct; });
         auto gt = E.ctx->first_context_data()->galois_tool();
         const uint32_t elt = gt->get_elt_from_step(1);
         vector<uint64_t> z(L * N);

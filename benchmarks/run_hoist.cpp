@@ -1,15 +1,11 @@
 /* Hoisted rotations: compute rotations {1,2,3} of one ciphertext sharing the
    ModUp of c1 once, vs SEAL rotate_vector per step. Verify by decryption. */
 #include "seal/seal.h"
+#include "seal/upmem/host/upmem_backend.h"
 #include <iostream>
 #include <vector>
 using namespace std;
 using namespace seal;
-
-namespace seal { namespace upmem { namespace upmem_backend {
-void rotate_hoisted_upmem(
-    const Ciphertext &, const vector<int> &, const GaloisKeys &, const SEALContext &, vector<Ciphertext> &);
-}}} // namespace seal::upmem::upmem_backend
 
 int main()
 {
@@ -17,7 +13,7 @@ int main()
     EncryptionParameters parms(scheme_type::ckks);
     parms.set_poly_modulus_degree(N);
     parms.set_coeff_modulus(CoeffModulus::Create(N, { 60, 40, 40, 60 }));
-    SEALContext context(parms, 64, 128);
+    SEALContext context(parms);
     KeyGenerator keygen(context);
     PublicKey pk;
     keygen.create_public_key(pk);

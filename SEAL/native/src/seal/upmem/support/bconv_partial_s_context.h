@@ -12,17 +12,20 @@
 #include <stdint.h>
 #endif
 #ifdef __cplusplus
-namespace seal {
-namespace upmem {
-namespace upmem_backend {
-#endif
-typedef struct
+namespace seal
 {
-    uint32_t M, K, R, shoup;
-    uint64_t off_x, off_out, off_rc, off_p, off_crp;
-} bconv_partial_s_context;
+    namespace upmem
+    {
+        namespace upmem_backend
+        {
+#endif
+            typedef struct
+            {
+                uint32_t M, K, R, shoup;
+                uint64_t off_x, off_out, off_rc, off_p, off_crp;
+            } bconv_partial_s_context;
 #ifdef __cplusplus
-}
-}
+        }
+    }
 }
 #endif

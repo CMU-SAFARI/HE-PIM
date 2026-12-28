@@ -13,14 +13,6 @@
 #include <memory>
 #include <unordered_map>
 
-#if USE_UPMEM
-
-namespace seal::upmem::upmem_backend { class UpmemPrecomp; }
-
-using namespace seal::upmem;
-
-#endif
-
 namespace seal
 {
     /**
@@ -504,14 +496,6 @@ namespace seal
             : SEALContext(parms, expand_mod_chain, sec_level, MemoryManager::GetPool())
         {}
 
-        #if USE_UPMEM
-        SEALContext(
-            const EncryptionParameters &parms, const uint64_t n_rows_2d_ntt, const uint64_t n_columns_2d_ntt,
-            bool expand_mod_chain = true, sec_level_type sec_level = sec_level_type::tc128)
-            : SEALContext(parms, n_rows_2d_ntt, n_columns_2d_ntt, expand_mod_chain, sec_level, MemoryManager::GetPool())
-        {}
-        #endif
-
         /**
         Creates a new SEALContext by copying a given one.
 
@@ -552,14 +536,6 @@ namespace seal
             auto data = context_data_map_.find(parms_id);
             return (data != context_data_map_.end()) ? data->second : std::shared_ptr<ContextData>{ nullptr };
         }
-
-        #if USE_UPMEM
-        SEAL_NODISCARD inline std::shared_ptr<const upmem_backend::UpmemPrecomp> get_upmem_precomputations(parms_id_type parms_id) const
-        {
-            auto data = upmem_precomp_map_.find(parms_id);
-            return (data != upmem_precomp_map_.end()) ? data->second : std::shared_ptr<upmem_backend::UpmemPrecomp>{ nullptr };
-        }
-        #endif
 
         /**
         Returns the ContextData corresponding to encryption parameters that are
@@ -656,18 +632,6 @@ namespace seal
             return using_keyswitching_;
         }
 
-        #if USE_UPMEM
-        SEAL_NODISCARD inline uint64_t get_n_rows_2d_ntt() const noexcept
-        {
-            return n_rows_2d_ntt;
-        }
-
-        SEAL_NODISCARD inline uint64_t get_n_columns_2d_ntt() const noexcept
-        {
-            return n_columns_2d_ntt;
-        }
-        #endif
-
     private:
         /**
         Creates an instance of SEALContext, and performs several pre-computations
@@ -682,11 +646,6 @@ namespace seal
         @throws std::invalid_argument if pool is uninitialized
         */
         SEALContext(EncryptionParameters parms, bool expand_mod_chain, sec_level_type sec_level, MemoryPoolHandle pool);
-
-        #if USE_UPMEM
-        SEALContext(EncryptionParameters parms, uint64_t n_rows_2d_ntt, uint64_t n_columns_2d_ntt, 
-                        bool expand_mod_chain, sec_level_type sec_level, MemoryPoolHandle pool);
-        #endif
 
         ContextData validate(EncryptionParameters parms);
 
@@ -717,14 +676,6 @@ namespace seal
         Is keyswitching supported by the encryption parameters?
         */
         bool using_keyswitching_;
-
-        #if USE_UPMEM
-        // UPMEM-specific precomputations
-
-        uint64_t n_rows_2d_ntt, n_columns_2d_ntt;
-        std::unordered_map<parms_id_type, std::shared_ptr<const upmem_backend::UpmemPrecomp>> upmem_precomp_map_{};
-
-        #endif
 
     };
 } // namespace seal

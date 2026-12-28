@@ -16,8 +16,8 @@ run cnt HEPIM_AUTO_DPU=1 HEPIM_COUNT_OPS=1 HEPIM_BIN_SUFFIX=_cnt "$BENCH/seal_pa
 for y in LC-64 LC-32 LC-16 CS-256 CS-512 CS-1024 LP-1; do
     for v in "" _fast; do
         TIMING_ONLY=$v
-        run layout${v}_seq_$y  HEPIM_COUNT_CYCLES=1 HEPIM_BIN_SUFFIX=$v ONLY=seq  "$BENCH/seal_layoutbud" 25 3 $y
-        run layout${v}_prim_$y HEPIM_COUNT_CYCLES=1 HEPIM_BIN_SUFFIX=$v ONLY=prim "$BENCH/seal_layoutbud" 25 3 $y
+        run layout${v}_seq_$y  HEPIM_COUNT_CYCLES=1 HEPIM_BIN_SUFFIX=$v ONLY=seq  "$BENCH/seal_layout_study" 25 3 $y
+        run layout${v}_prim_$y HEPIM_COUNT_CYCLES=1 HEPIM_BIN_SUFFIX=$v ONLY=prim "$BENCH/seal_layout_study" 25 3 $y
     done
 done
 finish

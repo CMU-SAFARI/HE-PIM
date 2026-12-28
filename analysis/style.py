@@ -7,7 +7,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
 
-FULL, COL = 7.16, 3.5  # printed widths (in)
 FS = 8.5    # base font size (Calibri runs small)
 FS_S = 7.5  # smallest text (ticks, value labels)
 
@@ -15,9 +14,8 @@ FS_S = 7.5  # smallest text (ticks, value labels)
 BLUE, GREEN, PEACH, PINK, YELLOW, LAV, GREY = "#9DC3E6", "#C5E0B4", "#F8CBAD", "#F4D0E4", "#FFE699", "#B4A7D6", "#D9D9D9"
 # PIM DPU budgets (one hue each), CPU grey, GPUs pink
 BUD = {"512": GREEN, "1024": BLUE, "2048": LAV}
-PIM4 = [GREEN, BLUE, LAV, "#8FAADC"]
-CPU_F, CPU_L = GREY, "#7f7f7f"
-PHANTOM, CHEDDAR_A100, CHEDDAR_H100 = PINK, "#E39BC0", "#B0517F"
+CPU_F = GREY
+PHANTOM, CHEDDAR_A100 = PINK, "#E39BC0"
 # latency breakdown
 DPU_C, XFER_C, HOST_C, SWITCH_C = BLUE, PEACH, YELLOW, "#EDEDED"
 HOST_H, SWITCH_H = "////", "xxx"

@@ -1,11 +1,13 @@
 #!/bin/bash
 # CPU baselines on one core, with memory on the NUMA node of that core. Usage: run.sh [latency|counters|throughput|lola|lola_hoist|conv|conv_hoist]...
-#   OUT  output directory (default: out/cpu)
+#   OUT   output directory (default: out/cpu)
+#   CORE  core for the single-core runs (default: the first core this shell may use)
 set -euo pipefail
 cd "$(dirname "$0")"
 OUT="${OUT:-$PWD/../../out/cpu}"; mkdir -p "$OUT/counters" "$OUT/throughput" "$OUT/conv_validation"
 BIN="$PWD/build"
-one() { OMP_NUM_THREADS=1 numactl --localalloc "$@"; }
+CORE="${CORE:-$(taskset -cp $$ | sed 's/.*: *//; s/[,-].*//')}"
+one() { OMP_NUM_THREADS=1 numactl --physcpubind="$CORE" --localalloc "$@"; }
 
 latency() {     # Tables 4 and 5, Figure 5
     one "$BIN/cpu_paper" tab2 25 > "$OUT/operations_25.csv"

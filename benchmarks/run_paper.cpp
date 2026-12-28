@@ -29,7 +29,10 @@
 
    Usage: seal_paper kernels <limbs> <budget,...> [--cpu]
           seal_paper convimg <limbs> <img> <budget> [--cpu]
+          seal_paper convimg_split <limbs> <img> <budget>
           seal_paper elem <limbs> <count> <budget> [--cpu]
+     convimg_split: Conv of convimg with the baby-step and giant-step keys generated one after the
+     other, for inputs whose keys do not fit in host memory together (64 x 64 at 30 limbs).
           seal_paper tables <limbs> <budget> <reps> [w1,w2,...]
      tables: every row of Tables 4 and 5 (arithmetic operations and algorithmic
      subroutines), one untimed warm-up and then <reps> timed runs, each printed
@@ -38,11 +41,11 @@
      A "launch0" row gives the time of one launch of an empty kernel.
    CSV on stdout: row,<workload>,limbs,budget,dpus,k,variant,total_ms,xfer_ms,dpu_ms,host_ms,ok */
 #include "seal/seal.h"
+#include "seal/upmem/host/upmem_backend.h"
 #include "seal/util/ntt.h"
 #include "seal/util/polyarithsmallmod.h"
 #include "seal/util/rns.h"
 #include "seal/upmem/host/lc_layout.h"
-#include "seal/upmem/support/ntt_context.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -58,26 +61,6 @@ using namespace std;
 using namespace seal;
 using namespace seal::util;
 
-namespace seal { namespace upmem { namespace upmem_backend {
-void hadd(Ciphertext &, const Ciphertext &, size_t, const SEALContext &, Ciphertext &, const size_t);
-void pmult(Ciphertext &, const Plaintext, size_t, const SEALContext &, Ciphertext &, const size_t);
-void cmult(Ciphertext &, const uint64_t, size_t, const SEALContext &, Ciphertext &, const size_t);
-void upmem_ckks_multiply_3poly(Ciphertext &, const Ciphertext &, const SEALContext &, Ciphertext &, const size_t);
-void relinearize_upmem(Ciphertext &, const RelinKeys &, const SEALContext &);
-void rescale_upmem(Ciphertext &, const SEALContext &);
-void rotate_upmem(Ciphertext &, int, const GaloisKeys &, const SEALContext &);
-void rotate_hoisted_upmem(
-    const Ciphertext &, const vector<int> &, const GaloisKeys &, const SEALContext &, vector<Ciphertext> &);
-void rotate_sum_upmem(
-    const vector<Ciphertext> &, const vector<int> &, const GaloisKeys &, const SEALContext &, Ciphertext &);
-void reduce_sum(const vector<Ciphertext> &, const SEALContext &, Ciphertext &, const size_t);
-void bconv_multidpu(const uint64_t *, uint64_t *, const vector<Modulus> &, const vector<Modulus> &, size_t);
-void evalpoly_upmem(Ciphertext, const vector<double> &, double, const RelinKeys &, const SEALContext &, Ciphertext &);
-void automorph(const uint64_t *, uint64_t *, const uint32_t *, size_t, size_t);
-extern double g_xfer_ms, g_dpu_ms;
-extern unsigned long long g_mram_bytes;
-void bench_reset();
-}}} // namespace seal::upmem::upmem_backend
 namespace ub = seal::upmem::upmem_backend;
 namespace lc = seal::upmem::upmem_backend::lc;
 
@@ -306,7 +289,7 @@ static void bconv_sub(Env &E, bool pim, vector<uint64_t> &y)
             tp[j] = pt[j].get();
         }
         lc::ntt(px, tq, true, lc::groups_hint(*E.ctx));
-        ub::bconv_multidpu(x.data(), y.data(), E.Q, E.P, N);
+        ub::bconv(x.data(), y.data(), E.Q, E.P, N);
         lc::ntt(py, tp, false, lc::groups_hint(*E.ctx));
     }
     else
@@ -328,7 +311,7 @@ static void evalmod(Env &E, bool pim, Ciphertext &out)
 {
     if (pim)
     {
-        ub::evalpoly_upmem(E.ct, ROOTS, E.scale, E.rk, *E.ctx, out);
+        ub::evalpoly_upmem(E.ct, ROOTS, E.rk, *E.ctx, out);
         return;
     }
     vector<Ciphertext> lv;
@@ -353,7 +336,7 @@ static void evalmod(Env &E, bool pim, Ciphertext &out)
         }
         if (lv.size() & 1)
         {
-            E.ev->rescale_to_next_inplace(lv.back());
+            E.ev->mod_switch_to_next_inplace(lv.back()); /* as evalpoly_upmem */
             nx.push_back(lv.back());
         }
         lv = nx;
@@ -365,8 +348,11 @@ static size_t g_limbs = 0;
 static uint32_t g_budget = 0;
 static lc::Stats g_s0; /* backend counters at the start of the last timed() call */
 
+static int g_failures = 0;
+
 static void row(const char *w, const char *variant, double total, bool pimrow, bool ok)
 {
+    g_failures += !ok;
     if (pimrow)
         printf(
             "row,%s,%zu,%u,%u,%u,%s,%.2f,%.2f,%.2f,%.2f,%s,%.2f,%llu,%.2f,%llu,%llu\n", w, g_limbs, g_budget,
@@ -390,11 +376,24 @@ static double timed(function<void()> f)
     return now_ms() - t0;
 }
 
+/* 1 if a check failed, except with the stand-in kernels (_fast, _fn, _fnd), whose results are wrong on purpose */
+static int exit_code(int failures)
+{
+    const char *s = getenv("HEPIM_BIN_SUFFIX");
+    const bool standin = s && *s && string(s) != "_cnt";
+    return failures && !standin ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 4)
     {
-        fprintf(stderr, "usage: see header\n");
+        fprintf(
+            stderr, "usage: seal_paper kernels <limbs> <budget,...> [--cpu]\n"
+                    "       seal_paper convimg <limbs> <img> <budget> [--cpu]\n"
+                    "       seal_paper convimg_split <limbs> <img> <budget>\n"
+                    "       seal_paper elem <limbs> <count> <budget> [--cpu]\n"
+                    "       seal_paper tables <limbs> <budget> <reps> [w1,w2,...]\n");
         return 1;
     }
     const string mode = argv[1];
@@ -404,7 +403,8 @@ int main(int argc, char **argv)
         if (string(argv[i]) == "--cpu")
             cpu = true;
     printf(
-        "#row,workload,limbs,budget,dpus,k,variant,total_ms,xfer_ms,dpu_ms,host_ms,ok,xchg_ms,xchg_bytes,perm_ms,perm_bytes,xfer_bytes\n");
+        "#row,workload,limbs,budget,dpus,k,variant,total_ms,xfer_ms,dpu_ms,host_ms,ok,xchg_ms,xchg_bytes,perm_ms,perm_"
+        "bytes,xfer_bytes\n");
 
     if (mode == "kernels")
     {
@@ -427,6 +427,13 @@ int main(int argc, char **argv)
         };
         double c_hmult = timed(seal_hmult);
         double c_rescale = timed([&] { E.ev->rescale_to_next(E.ct, r_rs); });
+        /* references of the primitives */
+        Ciphertext r_rot, r_pmul, r_hadd, r_cmul, r_relin;
+        E.ev->rotate_vector(E.ct, 1, E.gk, r_rot);
+        E.ev->multiply_plain(E.ct, E.pts[0], r_pmul);
+        E.ev->add(E.ct, E.ct, r_hadd);
+        E.ev->multiply(E.ct, E.ct, r_cmul);
+        E.ev->relinearize(r_cmul, E.rk, r_relin);
         if (cpu)
         {
             g_budget = 0;
@@ -474,37 +481,42 @@ int main(int argc, char **argv)
                 Ciphertext w = E.ct;
                 ub::rotate_upmem(w, 1, E.gk, *E.ctx);
             } /* warm-up */
+            auto prim = [&](const char *name, Ciphertext &x, function<void()> run, const Ciphertext &ref) {
+                const double t = timed(run);
+                row(name, "warm", t, true, same(x, ref));
+            };
             Ciphertext x = E.ct;
-            row("prim_rotate", "warm", timed([&] { ub::rotate_upmem(x, 1, E.gk, *E.ctx); }), true, true);
-            x = E.ct;
-            Ciphertext u;
+            prim("prim_rotate", x, [&] { ub::rotate_upmem(x, 1, E.gk, *E.ctx); }, r_rot);
             {
                 Ciphertext w = E.ct;
-                ub::pmult(w, E.pts[0], 2, *E.ctx, u, 1);
+                ub::pmul(w, E.pts[0], *E.ctx);
             } /* warm-up: Shoup factors of the plaintext */
-            row("prim_pmul", "warm", timed([&] { ub::pmult(x, E.pts[0], 2, *E.ctx, u, 1); }), true, true);
             x = E.ct;
+            prim("prim_pmul", x, [&] { ub::pmul(x, E.pts[0], *E.ctx); }, r_pmul);
             {
                 Ciphertext w = E.ct;
-                ub::hadd(w, E.ct, 2, *E.ctx, u, 1);
+                ub::hadd(w, E.ct, 2, *E.ctx);
             } /* warm-up */
-            row("prim_hadd", "warm", timed([&] { ub::hadd(x, E.ct, 2, *E.ctx, u, 1); }), true, true);
+            x = E.ct;
+            prim("prim_hadd", x, [&] { ub::hadd(x, E.ct, 2, *E.ctx); }, r_hadd);
             vector<Ciphertext> t30(E.t1, E.ct);
-            ub::reduce_sum(t30, *E.ctx, u, 1); /* warm-up */
-            row("prim_accum30", "warm", timed([&] { ub::reduce_sum(t30, *E.ctx, u, 1); }), true, true);
+            Ciphertext u, r_accum;
+            E.ev->add_many(t30, r_accum);
+            ub::reduce_sum(t30, *E.ctx, u); /* warm-up */
+            prim("prim_accum30", u, [&] { ub::reduce_sum(t30, *E.ctx, u); }, r_accum);
             Ciphertext m = E.ct;
             m.resize(*E.ctx, E.ct.parms_id(), 3);
             {
                 Ciphertext w = m;
-                ub::upmem_ckks_multiply_3poly(w, E.ct, *E.ctx, u, 1);
+                ub::cmul(w, E.ct, *E.ctx);
             } /* warm-up */
-            row("prim_cmul", "warm", timed([&] { ub::upmem_ckks_multiply_3poly(m, E.ct, *E.ctx, u, 1); }), true, true);
+            prim("prim_cmul", m, [&] { ub::cmul(m, E.ct, *E.ctx); }, r_cmul);
             {
                 Ciphertext w = m;
                 ub::relinearize_upmem(w, E.rk, *E.ctx);
             } /* warm-up */
             const uint64_t tp0 = lc::stats().table_pushes, kp0 = lc::stats().key_pushes;
-            row("prim_relin", "warm", timed([&] { ub::relinearize_upmem(m, E.rk, *E.ctx); }), true, true);
+            prim("prim_relin", m, [&] { ub::relinearize_upmem(m, E.rk, *E.ctx); }, r_relin);
             fprintf(
                 stderr, "[paper] budget %u: one warm relinearization re-sent %lu table sets and %lu keys\n", b,
                 (unsigned long)(lc::stats().table_pushes - tp0), (unsigned long)(lc::stats().key_pushes - kp0));
@@ -519,7 +531,7 @@ int main(int argc, char **argv)
             Ciphertext hm0 = E.ct;
             hm0.resize(*E.ctx, E.ct.parms_id(), 3);
             auto hmult = [&](Ciphertext &h) {
-                ub::upmem_ckks_multiply_3poly(h, E.ct, *E.ctx, u, 1);
+                ub::cmul(h, E.ct, *E.ctx);
                 ub::relinearize_upmem(h, E.rk, *E.ctx);
                 ub::rescale_upmem(h, *E.ctx);
             };
@@ -538,12 +550,20 @@ int main(int argc, char **argv)
                     vector<vector<const uint64_t *>> dg(t2, vector<const uint64_t *>(t1, E.pts[0].data()));
                     vector<Ciphertext> inner(t2, E.ct);
                     string nm = "prim_inner_t" + to_string(t1) + "_j" + to_string(t2);
-                    row(nm.c_str(), "warm", timed([&] { lc::bsgs_inner(bp, dg, inner, *E.ctx); }), true, true);
+                    lc::bsgs_inner(bp, dg, inner, *E.ctx); /* warm-up */
+                    const double t = timed([&] { lc::bsgs_inner(bp, dg, inner, *E.ctx); });
+                    Ciphertext ref;
+                    E.ev->add_many(vector<Ciphertext>(t1, r_pmul), ref);
+                    bool ok = true;
+                    for (auto &c : inner)
+                        ok = ok && same(c, ref);
+                    row(nm.c_str(), "warm", t, true, ok);
                 }
             auto &s = lc::stats();
             fprintf(
                 stderr,
-                "[paper] budget %u: pool %u DPUs, k=%u, %lu key pushes, %lu key hits, %lu table pushes, %lu kernel loads\n",
+                "[paper] budget %u: pool %u DPUs, k=%u, %lu key pushes, %lu key hits, %lu table pushes, %lu kernel "
+                "loads\n",
                 b, lc::pool_dpus(), lc::pool_slices(), (unsigned long)s.key_pushes, (unsigned long)s.key_hits,
                 (unsigned long)s.table_pushes, (unsigned long)s.loads);
         }
@@ -585,7 +605,8 @@ int main(int argc, char **argv)
             "#tab,workload,rep,total_ms,launches,launch_ms,loads,load_ms,alloc_ms,"
             "stage_ms,intra_ms,cross_ms,key_ms,table_ms,init_ms,stage_b,intra_b,cross_b,key_b,table_b,init_b,"
             "stage_n,intra_n,cross_n,key_n,table_n,init_n,rearr_intra_ms,rearr_cross_ms,host_instr_ms,perm_b,route_b,"
-            "mul_ops,add_ops,mul_max,add_max,mram_b,rearr_stage_ms,rearr_buf_ms,key_host_ms,body_ms,body_mean_ms,cyc_read_ms,ok\n");
+            "mul_ops,add_ops,mul_max,add_max,mram_b,rearr_stage_ms,rearr_buf_ms,key_host_ms,body_ms,body_mean_ms,cyc_"
+            "read_ms,ok\n");
         auto print_tab = [&](const char *w, int rep, double total, const lc::Stats &a, const lc::Stats &b,
                              const char *ok) {
             printf(
@@ -639,7 +660,9 @@ int main(int argc, char **argv)
                 run();
                 const double t = now_ms() - t0;
                 const bool last = r + 1 == reps;
-                print_tab(w, r, t, a, lc::stats(), last ? (check() ? "PASS" : "FAIL") : "-");
+                const bool ok = !last || check();
+                g_failures += !ok;
+                print_tab(w, r, t, a, lc::stats(), last ? (ok ? "PASS" : "FAIL") : "-");
             }
             for (auto &kv : lc::kernel_times())
             { /* per-kernel launch time, mean per run */
@@ -663,18 +686,26 @@ int main(int argc, char **argv)
         auto fresh_ct = [&] {
             std::copy(E.ct.data(), E.ct.data() + 2 * L * N, buf.begin());
         };
-        measure("ntt", fresh_ct, [&] { lc::ntt(pp, tt, false, hint); }, [] { return true; });
-        measure("intt", fresh_ct, [&] { lc::ntt(pp, tt, true, hint); }, [] { return true; });
-        Ciphertext x, u, m;
-        measure("hadd", [&] { x = E.ct; }, [&] { ub::hadd(x, E.ct, 2, *E.ctx, u, 1); }, [&] { return same(x, r_add); });
-        measure("pmul", [&] { x = E.ct; }, [&] { ub::pmult(x, E.pts[0], 2, *E.ctx, u, 1); }, [] { return true; });
+        auto ntt_ok = [&](bool inverse) {
+            vector<uint64_t> r(E.ct.data(), E.ct.data() + 2 * L * N);
+            for (size_t j = 0; j < 2 * L; j++)
+                if (inverse)
+                    inverse_ntt_negacyclic_harvey(CoeffIter(r.data() + j * N), *tt[j]);
+                else
+                    ntt_negacyclic_harvey(CoeffIter(r.data() + j * N), *tt[j]);
+            return r == buf;
+        };
+        measure("ntt", fresh_ct, [&] { lc::ntt(pp, tt, false, hint); }, [&] { return ntt_ok(false); });
+        measure("intt", fresh_ct, [&] { lc::ntt(pp, tt, true, hint); }, [&] { return ntt_ok(true); });
+        Ciphertext x, m, r_pm;
+        E.ev->multiply_plain(E.ct, E.pts[0], r_pm);
+        measure("hadd", [&] { x = E.ct; }, [&] { ub::hadd(x, E.ct, 2, *E.ctx); }, [&] { return same(x, r_add); });
+        measure("pmul", [&] { x = E.ct; }, [&] { ub::pmul(x, E.pts[0], *E.ctx); }, [&] { return same(x, r_pm); });
         auto fresh3 = [&] {
             m = E.ct;
             m.resize(*E.ctx, E.ct.parms_id(), 3);
         };
-        measure(
-            "cmul", fresh3, [&] { ub::upmem_ckks_multiply_3poly(m, E.ct, *E.ctx, u, 1); },
-            [&] { return same(m, r_cm); });
+        measure("cmul", fresh3, [&] { ub::cmul(m, E.ct, *E.ctx); }, [&] { return same(m, r_cm); });
         vector<uint32_t> T(N);
         {
             int logN = 0;
@@ -703,8 +734,7 @@ int main(int argc, char **argv)
             BaseConverter bc(ib, ob, pool);
             bc.fast_convert_array(ConstRNSIter(bx.data(), N), RNSIter(rb.data(), N), pool);
         }
-        measure(
-            "bconv", [] {}, [&] { ub::bconv_multidpu(bx.data(), by.data(), E.Q, E.P, N); }, [&] { return by == rb; });
+        measure("bconv", [] {}, [&] { ub::bconv(bx.data(), by.data(), E.Q, E.P, N); }, [&] { return by == rb; });
         /* Table 5: algorithmic subroutines */
         measure("basisext", [] {}, [&] { bconv_sub(E, true, y); }, [&] { return y == r_be; });
         measure(
@@ -714,7 +744,7 @@ int main(int argc, char **argv)
         measure(
             "hmult", fresh3,
             [&] {
-                ub::upmem_ckks_multiply_3poly(m, E.ct, *E.ctx, u, 1);
+                ub::cmul(m, E.ct, *E.ctx);
                 ub::relinearize_upmem(m, E.rk, *E.ctx);
                 ub::rescale_upmem(m, *E.ctx);
             },
@@ -962,5 +992,10 @@ int main(int argc, char **argv)
         double t_sm = timed(smul);
         row("scalarmul_x", "warm", t_sm, true, check());
     }
-    return 0;
+    else
+    {
+        fprintf(stderr, "unknown mode %s\n", mode.c_str());
+        return 1;
+    }
+    return exit_code(g_failures);
 }

@@ -51,12 +51,12 @@ We point out next the repository structure and some important folders and files.
 ```
 
 - `SEAL/native/src/seal/upmem/` is the UPMEM backend. `dpu/` has the kernels that run on the DPUs, `host/` has the code that allocates DPUs, moves data, and launches kernels, and `support/` has the headers that both sides share.
-- `benchmarks/` has one test per operation and the drivers of the paper's experiments.
+- `benchmarks/` has the correctness tests, the drivers of the paper's experiments, and a microbenchmark of modular multiplication (`modmul_width/`).
 - `baselines/` has the CPU baseline on SEAL, and the GPU baselines on Phantom and Cheddar.
 - `experiments/` has the scripts that run the experiments of the paper on a UPMEM system.
 - `results/` has our raw measurements, and `analysis/` has the scripts that turn them into tables and figures.
 
-The rest of `SEAL/` is SEAL 4.1.2. Our changes to it are limited to `context.{h,cpp}`, `evaluator.{h,cpp}`, and the CMake files, and they take effect only when the UPMEM backend is enabled.
+The rest of `SEAL/` is SEAL 4.1.2. Our changes to it are limited to `evaluator.{h,cpp}` and the CMake files, and they take effect only when the UPMEM backend is enabled.
 
 ### Versions
 
@@ -64,15 +64,15 @@ The paper uses three versions of the backend. Check out the version that belongs
 
 | Version | Used for | Contents |
 |---|---|---|
-| tag `section6` | §V-C and §VI | The characterized backend. |
-| branch `main` | §VII | Radix-4 NTT, block transfers in base conversion, cycle counters, and the kernels that emulate a hardware multiplier. HMult takes 2.1 s instead of 2.9 s. Use this version for new work. |
+| tag `section6` | §V-C and §VI | The characterized backend, unchanged since our measurements. |
+| branch `main` | §VII | Radix-4 NTT, block transfers in base conversion, cycle counters, and the kernels that emulate a hardware multiplier. It is faster than `section6`. Use this version for new work, for the baselines, and for the analysis scripts. |
 | branch `bootstrapping` | Bootstrapping and LeNet-ReLU | The backend with the CKKS bootstrapping of NEXUS. This branch is under GPL-3.0. |
 
 ## Installation
 
 ### Prerequisites
 
-- UPMEM SDK (we use version 2023.1.0) and a UPMEM system
+- UPMEM SDK (we use version 2023.1.0, which is available at the [SAFARI UPMEM repository](https://github.com/CMU-SAFARI/UPMEM)) and a UPMEM system
 - CMake 3.13 or later, a C++17 compiler, and OpenMP
 - Python 3 and matplotlib, for the tables and figures
 
@@ -104,7 +104,7 @@ export HEPIM_BAD_RANKS=0,37,39   # only if your system has faulty ranks
 experiments/check.sh
 ```
 
-The experiments of the paper use up to 1920 DPUs. Smaller systems can run smaller parameters. For example, the following command checks every operation at N = 4096.
+The experiments of the paper use up to 1920 DPUs. Smaller systems can run smaller parameters. For example, the following command checks every operation at N = 4096 with 4 limbs. All programs exit with a nonzero status if a check fails.
 ```bash
 build/benchmarks/seal_lc 4096 4
 ```
@@ -128,7 +128,9 @@ A kernel consists of `dpu/<kernel>.c`, a host function that launches it, and a c
 
 `host/lc_layout.{h,cpp}` implements the split-limb data layout. It splits each limb of N coefficients into k slices, one per DPU, and L limbs therefore occupy L x k DPUs. The host performs every exchange between DPUs. The backend allocates the DPUs once and keeps the NTT tables and the key-switching keys in MRAM between operations.
 
-Compile a kernel whose `switch` has four or more cases with `-fno-jump-tables`. A jump table makes these DPU binaries fault at launch.
+The backend supports polynomial degrees from 4096 to 65536, one special prime, and 16 tasklets per DPU. It keeps the DPU set as global state, so only one host thread can call it at a time.
+
+CMake compiles every kernel with `-fno-jump-tables`, because a jump table makes these DPU binaries fault at launch.
 
 ### Environment Variables
 
@@ -136,14 +138,12 @@ Compile a kernel whose `switch` has four or more cases with `-fno-jump-tables`. 
 |---|---|
 | `HEPIM_BAD_RANKS=a,b` | Keeps the listed DPU ranks out of every allocation. The default is none. |
 | `HEPIM_LC_K=k` | Slices per limb. The default is the largest power of two that fits the available DPUs. |
-| `HEPIM_LAYOUT=LP1` | Uses one DPU per limb instead of the split-limb layout. |
 | `HEPIM_AUTO_DPU=1` | Runs the automorphism on the DPUs. The default is the host. |
-| `HEPIM_HOST_ASSIST=1` | Runs ModUp and ModDown of key switching on the host. |
 | `HEPIM_EW_BATCH=1` | Batches element-wise operations over many ciphertexts. |
 | `HEPIM_NO_SHOUP=1`, `HEPIM_NO_HOIST=1`, `HEPIM_NO_DEFER=1` | Disables Shoup multiplication, hoisted ModUp, or deferred ModDown. |
 | `HEPIM_COUNT_MRAM=1` | Counts the MRAM traffic of the kernels. |
 
-The `main` branch adds `HEPIM_COUNT_CYCLES=1`, which measures the kernel time on the DPUs, `HEPIM_COUNT_OPS=1`, which counts modular operations, and `HEPIM_BIN_SUFFIX=_fast`, which selects the kernels that emulate a hardware multiplier. Those kernels are for timing and compute wrong results.
+The `main` branch adds `HEPIM_COUNT_CYCLES=1`, which measures the kernel time on the DPUs, `HEPIM_COUNT_OPS=1` with `HEPIM_BIN_SUFFIX=_cnt`, which counts modular operations, and three suffixes that emulate faster hardware. `HEPIM_BIN_SUFFIX=_fast` replaces every modular multiplication with one instruction, `_fn` also removes the modular additions, and `_fnd` also removes the MRAM accesses. These three are for timing and compute wrong results.
 
 ## Getting Help
 

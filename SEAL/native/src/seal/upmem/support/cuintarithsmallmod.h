@@ -1,3 +1,5 @@
+/* C version of native/src/seal/util/uintarithsmallmod.h, for the DPU kernels.
+   Derived from Microsoft SEAL. Copyright (c) Microsoft Corporation. MIT license (see SEAL/LICENSE). */
 #ifndef C_UINTARITH_SMALLMOD_H
 #define C_UINTARITH_SMALLMOD_H
 
@@ -88,7 +90,6 @@ uint64_t barrett_128_core(const uint64_t *input, const uint64_t modulus, const u
     // Reduces input using base 2^64 Barrett reduction
     // input allocation size must be 128 bits
 
-    //            uint64_t tmp1, tmp2[2], tmp3, carry;
     uint64_t tmp1, tmp3, carry;
     uint64_t tmp2[2];
 
@@ -154,8 +155,6 @@ uint64_t montgomery_128_core(
 
     shifted_u[0] -= (shifted_u[0] >= q) * q;
     shifted_u[0] -= (shifted_u[0] >= q) * q;
-
-    // while(shifted_u[0] >= q){ shifted_u[0] -= q; };
 
     return shifted_u[0];
 }
@@ -320,42 +319,4 @@ uint64_t multiply_add_uint_mod_shoup(
         barrett_64_core(operand3, modulus, const_ratio), modulus);
 }
 
-/**
-Returns x * y mod modulus.
-This is a highly-optimized variant of Barrett reduction.
-Correctness: modulus should be at most 63-bit, and y must be less than modulus.
-*/
-uint64_t multiply_uint_mod_optimized(uint64_t x, uint64_t y_quotient, uint64_t y_operand, const uint64_t modulus)
-{
-    unsigned long tmp1, tmp2;
-    multiply_uint64_hw64(x, y_quotient, &tmp1);
-    tmp2 = y_operand * x - tmp1 * modulus;
-    return (tmp2 >= modulus ? tmp2 - modulus : tmp2);
-}
-
-/**
-Returns x * y mod modulus or x * y mod modulus + modulus.
-This is a highly-optimized variant of Barrett reduction and reduce to [0, 2 * modulus - 1].
-Correctness: modulus should be at most 63-bit, and y must be less than modulus.
-*/
-uint64_t multiply_uint_mod_lazy_optimized(uint64_t x, uint64_t y_quotient, uint64_t y_operand, const uint64_t modulus)
-{
-    unsigned long tmp1;
-    multiply_uint64_hw64(x, y_quotient, &tmp1);
-    return y_operand * x - tmp1 * modulus;
-}
-
-/**
-Returns (operand1 * operand2) + operand3 mod modulus.
-Correctness: Follows the condition of multiply_uint_mod.
-*/
-uint64_t multiply_add_uint_mod_optimized(
-    uint64_t operand1, uint64_t operand2_quotient, uint64_t operand2_operand, uint64_t operand3, const uint64_t modulus,
-    const uint64_t *const_ratio)
-{
-    return add_uint_mod(
-        multiply_uint_mod_optimized(operand1, operand2_quotient, operand2_operand, modulus),
-        barrett_64_core(operand3, modulus, const_ratio), modulus);
-}
-
-#endif // AXL_UINTARITH_H
+#endif // C_UINTARITH_SMALLMOD_H

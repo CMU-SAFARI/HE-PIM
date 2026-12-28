@@ -11,15 +11,6 @@
 #include <stdexcept>
 #include <utility>
 
-#if USE_UPMEM
-
-#include "seal/upmem/support/upmem_context.h"
-#include "seal/upmem/support/utils.h"
-
-using namespace seal::upmem;
-
-#endif
-
 using namespace std;
 using namespace seal::util;
 
@@ -530,30 +521,5 @@ namespace seal
             context_data_ptr = context_data_ptr->next_context_data_;
         }
     }
-
-    #if USE_UPMEM
-    SEALContext::SEALContext(
-        EncryptionParameters parms, uint64_t n_rows_2d_ntt, uint64_t n_columns_2d_ntt, 
-        bool expand_mod_chain, sec_level_type sec_level, MemoryPoolHandle pool)
-        : SEALContext(parms, expand_mod_chain, sec_level, pool)
-    {
-        
-        if(!upmem_backend::is_valid_rc(parms.poly_modulus_degree(), n_rows_2d_ntt, n_columns_2d_ntt)) {
-            throw invalid_argument("n_rows_2d_ntt and n_columns_2d_ntt are not valid for current polynomial modulus degree");
-        }
-        
-        this->n_rows_2d_ntt = n_rows_2d_ntt;
-        this->n_columns_2d_ntt = n_columns_2d_ntt;
-
-        // UPMEM-specific precomputations
-        for (auto &context_data_item : context_data_map_)
-        {
-            auto parms_id = context_data_item.first;
-            auto context_data = context_data_item.second;
-            auto upmem_precomp = make_shared<upmem_backend::UpmemPrecomp>(context_data, n_rows_2d_ntt, n_columns_2d_ntt);
-            upmem_precomp_map_.emplace(make_pair(parms_id, upmem_precomp));
-        }
-    }
-    #endif
 
 } // namespace seal

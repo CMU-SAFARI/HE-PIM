@@ -8,14 +8,17 @@
 #include <alloc.h>
 #include <perfcounter.h>
 #include <barrier.h>
-#include "seal/upmem/support/multiplication_context.h"
+#include "seal/upmem/support/pmult_context.h"
 #include "seal/upmem/support/cuintarithsmallmod.h"
-__host multiplication_context MULTIPLICATION_CONTEXT;
+__host pmult_context PMULT_CONTEXT;
 __host uint64_t DPU_CYCLES;
 BARRIER_INIT(b_sh, NR_TASKLETS);
 extern int m(void);
 
-int main(void) { return m(); }
+int main(void)
+{
+    return m();
+}
 
 int m()
 {
@@ -26,15 +29,15 @@ int m()
         perfcounter_config(COUNT_CYCLES, true);
     }
     barrier_wait(&b_sh);
-    const uint32_t N = MULTIPLICATION_CONTEXT.N;
-    const uint64_t Lc = MULTIPLICATION_CONTEXT.limb_count, IS = MULTIPLICATION_CONTEXT.size_in_bytes;
+    const uint32_t N = PMULT_CONTEXT.N;
+    const uint64_t Lc = PMULT_CONTEXT.limb_count, IS = PMULT_CONTEXT.size_in_bytes;
     const size_t ept = (Lc * N) / NR_TASKLETS, cb = tid * ept;
     // layout: c0|c1|pt|pt_shoup|qis
     const uint64_t b0 = (uint64_t)DPU_MRAM_HEAP_POINTER, b1 = b0 + IS, bp = b0 + 2 * IS, bsh = b0 + 3 * IS,
                    bq = b0 + 4 * IS;
     uint64_t *qis = mem_alloc(Lc * 8);
     mram_read((__mram_ptr void const *)bq, qis, Lc * 8);
-    const uint32_t BS = MULTIPLICATION_BLOCK_SIZE;
+    const uint32_t BS = PMULT_BLOCK_SIZE;
     uint32_t nb = ept / BS;
     if (ept % BS)
         nb++;

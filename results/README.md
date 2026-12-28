@@ -8,11 +8,17 @@ Lines that start with `#` name the columns. Every latency is in milliseconds unl
 |---|---|---|
 | `row` | `seal_paper` | workload, limbs, DPU budget, DPUs used, slices per limb k, variant, total, CPU-DPU transfer, DPU computation, CPU rearrangement, check, then counters |
 | `brk` | `seal_timing` | operation, N, limbs, total, CPU-DPU transfer, DPU computation, CPU rearrangement, MRAM bytes |
-| `prim`, `seq` | `seal_layoutbud` | layout, its parameters, operation, total, CPU-DPU transfer, DPU computation, CPU rearrangement, check |
-| `step`, `stepcold` | `seal_layoutbud` | one step of an operation, after the warm-up and in the first run |
-| `row` | CPU and GPU baselines | workload, limbs, threads or GPU, latency, then throughput or decryption error |
+| `prim`, `seq` | `seal_layout_study` | layout, its parameters, operation, total, CPU-DPU transfer, DPU computation, CPU rearrangement, check |
+| `convert` | `seal_layout_convert` | N, limbs, the two layouts and their DPUs, time to pull, reorder, and push a ciphertext, total, bytes, check |
+| `nttscale` | `seal_nttscale` | N, DPUs, slices per limb k, limb groups, number of transforms, latency, transforms per second, check |
+| `tab` | `seal_paper tables` | operation, run, total, then the breakdown that the `#tab` line names |
+| `ktime`, `launch0` | `seal_paper tables` | time and launches per kernel, and the time to launch an empty kernel |
+| `step`, `stepcold` | `seal_layout_study` | one step of an operation, after the warm-up and in the first run |
+| `row` | CPU and GPU baselines | workload, limbs, threads or GPU, latency, then throughput or decryption error (0 if the operation has no check) |
 | `step`, `check` | `cpu_paper`, after `conv32_hoist` | part of Conv, limbs, latency, and the largest absolute error of the decrypted output |
 | `tab2` | CPU and GPU baselines | operation, limbs, threads or GPU, median, minimum, maximum, runs |
+
+The rows of `seal_timing` include the copy of an operand in host memory when the operation works in place. Their fifth column is the number of data limbs in our measurements, and the number of DPUs in the current program.
 
 The variant `cold` is the first run of a workload, which also loads kernels, tables, and keys. The paper reports `warm` runs.
 
@@ -23,7 +29,18 @@ The last column of a check is `PASS` when the output matches SEAL. `pim/figure5_
 - **`prim_rescale` and `prim_hmult` (36 rows).** The operation is correct. The benchmark that wrote these files evaluated the check before the operation. The benchmark in this repository runs them in the right order, and the runs in `pim/table5` pass.
 - **`evalmod` at 27 limbs with 1024 DPUs, 28 limbs with 512 DPUs, and 30 limbs with 1024 DPUs (3 rows).** A key overlapped a scratch buffer in MRAM. We fixed the backend and repeated these three configurations. `pim/figure5_scaling/rerun` has the correct runs, which `analysis/data.py` uses.
 
+## Other PIM results
+
+- **`pim/figure5_scaling/convimg_30_64.csv` and `convimg_30_64_r2.csv`** are two runs of Conv on a 64 x 64 input, which take 417 s and 395 s. The paper compares the estimated latency with both.
+- **`pim/figure6_lenet` and `pim/bootstrapping`** come from the programs in `nexus/` on the branch `bootstrapping`. In the bootstrapping results, `pim` rows are latencies in seconds.
+- **`pim/modmul_width`** has the DPU cycles of one modular multiplication with 32-bit and 64-bit moduli.
+- **`pim/table4`** converts between two bases that share 23 primes in the `bconv_KL` rows. The current program uses distinct primes. On the PIM system, a conversion between distinct primes takes 630 to 660 ms, compared to 650 ms in these files.
+- **BConv in `pim/figure4_layout`** is faster than in `pim/table4`, because the layout study writes the partial sums from the DPUs directly to their final position in host memory, and the backend copies them on the host.
+
 ## Conv and the networks on the CPU
+
+`cpu/conv_validation` has Conv on 64 x 64 and 128 x 128 inputs, which validates the estimated CPU latency. `cpu/bootstrapping.txt` is the output of three bootstrappings of NEXUS on one core.
+
 
 `conv32_hoist` performs the hoisted Conv of the PIM backend on one CPU core (`baselines/cpu/hoisted_conv.h`). The CPU results of the paper use it. `conv32` performs a complete key switching for every rotation, because SEAL has no hoisted rotation. The paper does not use it. The rows `lola_hoist` and `lenet_hoist` are the two networks with hoisted linear layers. Their other operations are those of `lola` and `lenet`, and the paper reports the hoisted networks.
 
@@ -36,6 +53,10 @@ The last column of a check is `PASS` when the output matches SEAL. `pim/figure5_
 - **`phantom_random_keys`** is Phantom with a corrected random number generator. The copy in NEXUS sets the uniform part of every key and encryption to 1 (see the FIXME in `src/prng.cu`), which is not secure. The latency differs by less than 1%.
 
 The `conv32` row of `gpu/phantom_25.csv` is an older run without a check of the output. `add_many` of Phantom overflows when it adds more than 16 ciphertexts under a 60-bit prime, so the output of that run is wrong. `gpu_phantom.cu` now adds at most 16 ciphertexts per call. The latency changes by about 1%.
+
+## Element-wise operations on the GPU
+
+The GPU latencies of CAdd and ScalarMul in Figure 6(a) are modeled. DRAM bandwidth limits both operations, so `analysis/figure6.py` multiplies the bytes they move by the time per byte of the measured HAdd, PMul, and CMul.
 
 ## Future PIM systems
 

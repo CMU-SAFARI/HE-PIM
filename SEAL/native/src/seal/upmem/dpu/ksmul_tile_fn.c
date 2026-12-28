@@ -1,6 +1,6 @@
 /*
  * Stand-in for ksmul_tile.c used by the DPU-time breakdown of Section VII:
- * modular multiplication and modular addition/subtraction are replaced as in the _fast and _noadd variants.
+ * one instruction replaces each modular multiplication, addition, and subtraction.
  * Everything else is unchanged. The results are incorrect. Use this kernel only for timing.
  */
 #define HEPIM_HWMUL 1 /* no Shoup factors with a hardware multiplier */

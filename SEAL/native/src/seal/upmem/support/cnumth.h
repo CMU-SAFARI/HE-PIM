@@ -1,3 +1,5 @@
+/* C version of native/src/seal/util/numth.h, for the DPU kernels.
+   Derived from Microsoft SEAL. Copyright (c) Microsoft Corporation. MIT license (see SEAL/LICENSE). */
 #ifndef C_NUMTH_H
 #define C_NUMTH_H
 

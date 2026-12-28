@@ -1,6 +1,6 @@
 /*
  * Stand-in for auto_slice.c used by the DPU-time breakdown of Section VII:
- * the automorphism performs no modular arithmetic, so this equals the _nodma variant.
+ * the automorphism has no modular arithmetic, so only its MRAM accesses are removed.
  * Everything else is unchanged. The results are incorrect. Use this kernel only for timing.
  */
 #define HEPIM_HWMUL 1 /* no Shoup factors with a hardware multiplier */

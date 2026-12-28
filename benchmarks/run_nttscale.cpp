@@ -1,5 +1,4 @@
-/* NTT throughput against DPU count in the split-limb layout (paper table
-   "NTT throughput against DPU count").
+/* NTT throughput against DPU count in the split-limb layout (Figure 4(d) of the paper).
 
    A batch of limb polynomials is transformed with the backend NTT
    (lc::ntt, bit-exact with SEAL) on a DPU set of G limb groups x k slices.
@@ -50,6 +49,7 @@ int main(int argc, char **argv)
     for (uint32_t D : { 512u, 1024u, 2048u })
         for (uint32_t k : { 1u, 8u, 64u })
             rows.push_back(Row{ k, D / k });
+    int failures = 0;
     for (Row r : rows)
     {
         setenv("HEPIM_LC_K", to_string(r.k).c_str(), 1);
@@ -85,6 +85,7 @@ int main(int argc, char **argv)
             else
                 ms.push_back(dt);
         }
+        failures += !ok;
         sort(ms.begin(), ms.end());
         const double m = ms[ms.size() / 2];
         printf(
@@ -92,5 +93,5 @@ int main(int argc, char **argv)
             ok ? "PASS" : "FAIL");
         fflush(stdout);
     }
-    return 0;
+    return failures ? 1 : 0;
 }

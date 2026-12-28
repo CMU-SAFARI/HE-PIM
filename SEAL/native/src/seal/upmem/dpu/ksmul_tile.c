@@ -22,7 +22,7 @@ BARRIER_INIT(kst_barrier, NR_TASKLETS);
 
 #define RD(off, buf) mram_read((__mram_ptr void const *)(H + (off) + boff), (buf), KST_BS * 8)
 /* lazy-reduction steps of the modular accumulation; the stand-in variants
-   (ksmul_tile_noadd.c, _cnt.c) override them */
+   (_fn, _fnd, and _cnt) override them */
 #ifndef KST_RED2
 #define KST_RED2(x, q2) ((x) >= (q2) ? (x) - (q2) : (x))
 #endif

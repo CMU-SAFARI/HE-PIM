@@ -1,43 +1,29 @@
-/* Timing sweep: build one CKKS context per (N,L) so that all operations share its keys, then time
-   the selected kernels. Prints CSV: kernel,N,Ldata,dpus,param,ms_avg
-   Usage: run_timing <N> <Lprimes> [reps]   (Ldata = Lprimes-1, special peeled)
-   Env: ONLY=<kernel> runs just that one; CONV_NROT=<n> sets Conv rotations.
-   kernels: ntt hadd pmul cmul bconv relin rotate conv reduce automorph evalmod bootstrap
-   brk rows: kernel,N,L,total_ms,xfer_ms,dpu_ms,host_ms. A warm-up (skip with NO_WARMUP=1)
-   allocates the DPU set and makes tables and keys resident before timing. */
+/* Latency of single operations at a given N and number of limbs.
+
+   Usage: seal_timing [N] [limbs] [reps]     (default 65536 26 1, the last limb is the special prime)
+   Env: ONLY=<operation>   runs one of ntt hadd pmul cmul bconv relin rotate conv reduce automorph evalmod
+        CONV_NROT=<n>      number of rotations of conv
+        INNER_BITS=<b>     size of the inner primes (default 40, the paper uses 59)
+        SCALE_BITS=<b>     scale of the plaintexts (default 40, the paper uses 50)
+        NO_WARMUP=1        skips the run that allocates the DPUs and loads the tables and keys
+   CSV on stdout, in ms, mean over reps:
+     <operation>,N,data limbs,DPUs,parameter,total
+     brk,<operation>,N,data limbs,total,CPU-DPU transfer,DPU computation,CPU rearrangement,MRAM bytes
+   The total of an in-place operation includes the copy of its operand in host memory. */
 #include "seal/seal.h"
+#include "seal/upmem/host/lc_layout.h"
+#include "seal/upmem/host/upmem_backend.h"
 #include "seal/util/uintcore.h"
-#include "seal/upmem/support/ntt_context.h"
-#include <iostream>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <random>
 #include <vector>
 #include <string>
 #include <cstdlib>
 #include <sys/time.h>
 using namespace std;
 using namespace seal;
-
-namespace seal { namespace upmem { namespace upmem_backend {
-void hadd(Ciphertext &, const Ciphertext &, size_t, const SEALContext &, Ciphertext &, size_t);
-void pmult(Ciphertext &, const Plaintext, size_t, const SEALContext &, Ciphertext &, size_t);
-void upmem_ckks_multiply_3poly(Ciphertext &, const Ciphertext &, const SEALContext &, Ciphertext &, size_t);
-void bconv(const uint64_t *, uint64_t *, const vector<Modulus> &, const vector<Modulus> &, size_t);
-void bconv_multidpu(const uint64_t *, uint64_t *, const vector<Modulus> &, const vector<Modulus> &, size_t);
-void perform_ntt(Ciphertext &, const SEALContext &, const ntt_direction, const size_t);
-void conv_upmem(
-    const Ciphertext &, const vector<int> &, const vector<Plaintext> &, const GaloisKeys &, const SEALContext &,
-    Ciphertext &);
-void relinearize_upmem(Ciphertext &, const RelinKeys &, const SEALContext &);
-void rotate_upmem(Ciphertext &, int, const GaloisKeys &, const SEALContext &);
-void reduce_sum(const vector<Ciphertext> &, const SEALContext &, Ciphertext &, size_t);
-void automorph(const uint64_t *, uint64_t *, const uint32_t *, size_t, size_t);
-void evalpoly_upmem(Ciphertext, const vector<double> &, double, const RelinKeys &, const SEALContext &, Ciphertext &);
-extern double g_xfer_ms, g_dpu_ms;
-extern unsigned long long g_mram_bytes;
-void bench_reset();
-void bootstrap_upmem(
-    const Ciphertext &, const vector<int> &, const vector<Plaintext> &, const vector<int> &, const vector<Plaintext> &,
-    const GaloisKeys &, const RelinKeys &, const SEALContext &, Ciphertext &);
-}}} // namespace seal::upmem::upmem_backend
 
 using namespace seal::upmem::upmem_backend;
 
@@ -70,11 +56,9 @@ int main(int argc, char **argv)
     int Lp = argc > 2 ? atoi(argv[2]) : 26;
     int reps = argc > 3 ? atoi(argv[3]) : 1;
     const char *only = getenv("ONLY");
-    if (Lp < 7 && !only)
+    if (Lp < 4 && (!only || string(only) == "evalmod"))
     {
-        fprintf(
-            stderr,
-            "seal_timing: EvalMod and bootstrapping need at least 7 limbs, or select one operation with ONLY\n");
+        fprintf(stderr, "seal_timing: evalmod needs at least 4 limbs, or select another operation with ONLY\n");
         return 1;
     }
     auto want = [&](const string &k) {
@@ -119,6 +103,7 @@ int main(int argc, char **argv)
     while ((size_t(1) << logN) < N)
         logN++;
     double ms;
+    int failures = 0;
     auto brk = [&](const char *k) {
         printf(
             "brk,%s,%zu,%zu,%.3f,%.3f,%.3f,%.3f,%.0f\n", k, N, L, ms, g_xfer_ms / reps, g_dpu_ms / reps,
@@ -128,8 +113,8 @@ int main(int argc, char **argv)
     if (!getenv("NO_WARMUP"))
     {
         Ciphertext w = ca;
-        perform_ntt(w, context, seal::upmem::upmem_backend::forward, 1);
-        perform_ntt(w, context, seal::upmem::upmem_backend::inverse, 1);
+        perform_ntt(w, context, seal::upmem::upmem_backend::forward);
+        perform_ntt(w, context, seal::upmem::upmem_backend::inverse);
         Ciphertext a = ca;
         a.resize(context, ca.parms_id(), 3);
         relinearize_upmem(a, rk, context);
@@ -141,18 +126,18 @@ int main(int argc, char **argv)
         bench_reset();
         ms = TIME({
             Ciphertext a = ca;
-            perform_ntt(a, context, seal::upmem::upmem_backend::inverse, 1);
+            perform_ntt(a, context, seal::upmem::upmem_backend::inverse);
         });
-        printf("intt,%zu,%zu,%zu,-,%.3f\n", N, L, L, ms);
+        printf("intt,%zu,%zu,%u,-,%.3f\n", N, L, lc::pool_dpus(), ms);
         brk("intt");
         Ciphertext c = ca;
-        perform_ntt(c, context, seal::upmem::upmem_backend::inverse, 1);
+        perform_ntt(c, context, seal::upmem::upmem_backend::inverse);
         bench_reset();
         ms = TIME({
             Ciphertext a = c;
-            perform_ntt(a, context, seal::upmem::upmem_backend::forward, 1);
+            perform_ntt(a, context, seal::upmem::upmem_backend::forward);
         });
-        printf("ntt,%zu,%zu,%zu,-,%.3f\n", N, L, L, ms);
+        printf("ntt,%zu,%zu,%u,-,%.3f\n", N, L, lc::pool_dpus(), ms);
         brk("ntt");
     }
 
@@ -160,20 +145,20 @@ int main(int argc, char **argv)
     {
         bench_reset();
         ms = TIME({
-            Ciphertext a = ca, r;
-            hadd(a, cb, 2, context, r, 1);
+            Ciphertext a = ca;
+            hadd(a, cb, 2, context);
         });
-        printf("hadd,%zu,%zu,%zu,-,%.3f\n", N, L, L, ms);
+        printf("hadd,%zu,%zu,%u,-,%.3f\n", N, L, lc::pool_dpus(), ms);
         brk("hadd");
     }
     if (want("pmul"))
     {
         bench_reset();
         ms = TIME({
-            Ciphertext a = ca, u;
-            pmult(a, pv, 0, context, u, 1);
+            Ciphertext a = ca;
+            pmul(a, pv, context);
         });
-        printf("pmul,%zu,%zu,%zu,-,%.3f\n", N, L, L, ms);
+        printf("pmul,%zu,%zu,%u,-,%.3f\n", N, L, lc::pool_dpus(), ms);
         brk("pmul");
     }
     if (want("cmul"))
@@ -182,26 +167,31 @@ int main(int argc, char **argv)
         ms = TIME({
             Ciphertext a = ca;
             a.resize(context, ca.parms_id(), 3);
-            Ciphertext u;
-            upmem_ckks_multiply_3poly(a, cb, context, u, 1);
+            cmul(a, cb, context);
         });
-        printf("cmul,%zu,%zu,%zu,-,%.3f\n", N, L, L, ms);
+        printf("cmul,%zu,%zu,%u,-,%.3f\n", N, L, lc::pool_dpus(), ms);
         brk("cmul");
     }
     if (want("bconv"))
     {
-        vector<Modulus> ib(context.get_context_data(ca.parms_id())->parms().coeff_modulus());
-        auto ob = CoeffModulus::Create(N, { 59, 59 });
-        vector<uint64_t> in(ib.size() * N, 1), out(ob.size() * N);
+        /* output primes that differ from the input primes, and random input */
+        vector<Modulus> ib(context.first_context_data()->parms().coeff_modulus());
+        vector<int> all = bits;
+        all.insert(all.end(), L, 59);
+        auto primes = CoeffModulus::Create(N, all);
+        vector<Modulus> obL(primes.end() - L, primes.end()), ob(obL.begin(), obL.begin() + min<size_t>(2, L));
+        vector<uint64_t> in(L * N), out(ob.size() * N), outL(L * N);
+        mt19937_64 g(1);
+        for (size_t l = 0; l < L; l++)
+            for (size_t n = 0; n < N; n++)
+                in[l * N + n] = g() % ib[l].value();
         bench_reset();
-        ms = TIME({ bconv_multidpu(in.data(), out.data(), ib, ob, N); });
-        printf("bconv,%zu,%zu,%zu,K=2,%.3f\n", N, L, ib.size(), ms);
+        ms = TIME({ bconv(in.data(), out.data(), ib, ob, N); });
+        printf("bconv,%zu,%zu,%u,K=2,%.3f\n", N, L, lc::pool_dpus(), ms);
         brk("bconv");
-        auto obL = CoeffModulus::Create(N, vector<int>(ib.size(), 59));
-        vector<uint64_t> outL(obL.size() * N);
         bench_reset();
-        ms = TIME({ bconv_multidpu(in.data(), outL.data(), ib, obL, N); });
-        printf("bconv_KL,%zu,%zu,%zu,K=L,%.3f\n", N, L, ib.size(), ms);
+        ms = TIME({ bconv(in.data(), outL.data(), ib, obL, N); });
+        printf("bconv_KL,%zu,%zu,%u,K=L,%.3f\n", N, L, lc::pool_dpus(), ms);
         brk("bconv_KL");
     }
     if (want("relin"))
@@ -212,7 +202,7 @@ int main(int argc, char **argv)
             a.resize(context, ca.parms_id(), 3);
             relinearize_upmem(a, rk, context);
         });
-        printf("relin,%zu,%zu,%zu,-,%.3f\n", N, L, L + 1, ms);
+        printf("relin,%zu,%zu,%u,-,%.3f\n", N, L, lc::pool_dpus(), ms);
         brk("relin");
     }
     if (want("rotate"))
@@ -222,7 +212,7 @@ int main(int argc, char **argv)
             Ciphertext a = ca;
             rotate_upmem(a, 1, gk, context);
         });
-        printf("rotate,%zu,%zu,%zu,-,%.3f\n", N, L, L + 1, ms);
+        printf("rotate,%zu,%zu,%u,-,%.3f\n", N, L, lc::pool_dpus(), ms);
         brk("rotate");
     }
     if (want("conv"))
@@ -246,7 +236,7 @@ int main(int argc, char **argv)
                 Ciphertext r2;
                 conv_upmem(ca, steps, diags, gk, context, r2);
             });
-            printf("conv,%zu,%zu,%zu,nrot=%d,%.3f\n", N, L, L, nrot, ms);
+            printf("conv,%zu,%zu,%u,nrot=%d,%.3f\n", N, L, lc::pool_dpus(), nrot, ms);
         }
     }
     if (want("reduce"))
@@ -255,9 +245,9 @@ int main(int argc, char **argv)
         bench_reset();
         ms = TIME({
             Ciphertext r;
-            reduce_sum(cts, context, r, 1);
+            reduce_sum(cts, context, r);
         });
-        printf("reduce,%zu,%zu,%zu,T=6,%.3f\n", N, L, L, ms);
+        printf("reduce,%zu,%zu,%u,T=6,%.3f\n", N, L, lc::pool_dpus(), ms);
         brk("reduce");
     }
     if (want("automorph"))
@@ -276,7 +266,7 @@ int main(int argc, char **argv)
         vector<uint64_t> outb(L * N);
         bench_reset();
         ms = TIME({ automorph(ca.data(0), outb.data(), T.data(), N, L); });
-        printf("automorph,%zu,%zu,%zu,-,%.3f\n", N, L, L, ms);
+        printf("automorph,%zu,%zu,%u,-,%.3f\n", N, L, lc::pool_dpus(), ms);
         brk("automorph");
         /* check: the backend result equals the host permutation for several steps */
         size_t bad = 0;
@@ -297,6 +287,7 @@ int main(int argc, char **argv)
                     bad += outb[l * N + i] != ca.data(0)[l * N + Ts[i]];
         }
         printf("check,automorph,%zu,%zu,%s,%zu\n", N, L, bad ? "FAIL" : "PASS", bad);
+        failures += bad != 0;
     }
     if (want("evalmod"))
     {
@@ -304,28 +295,10 @@ int main(int argc, char **argv)
         bench_reset();
         ms = TIME({
             Ciphertext o;
-            evalpoly_upmem(ca, roots, scale, rk, context, o);
+            evalpoly_upmem(ca, roots, rk, context, o);
         });
-        printf("evalmod,%zu,%zu,%zu,deg4,%.3f\n", N, L, L, ms);
+        printf("evalmod,%zu,%zu,%u,deg4,%.3f\n", N, L, lc::pool_dpus(), ms);
         brk("evalmod");
     }
-    if (want("bootstrap"))
-    {
-        vector<int> steps = { 0, 1, 2 };
-        auto pid1 = context.get_context_data(ca.parms_id())->next_context_data()->parms_id();
-        auto pid2 = context.get_context_data(pid1)->next_context_data()->parms_id();
-        Plaintext ps;
-        encoder.encode(v, scale, ps);
-        Plaintext pc;
-        encoder.encode(v, pid2, scale, pc);
-        vector<Plaintext> s2c = { ps, ps, ps }, c2s = { pc, pc, pc };
-        bench_reset();
-        ms = TIME({
-            Ciphertext o;
-            bootstrap_upmem(ca, steps, s2c, steps, c2s, gk, rk, context, o);
-        });
-        printf("bootstrap,%zu,%zu,%zu,-,%.3f\n", N, L, L, ms);
-        brk("bootstrap");
-    }
-    return 0;
+    return failures ? 1 : 0;
 }

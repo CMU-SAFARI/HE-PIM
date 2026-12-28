@@ -21,29 +21,6 @@
 #include "seal/upmem/support/cuintarithsmallmod.h"
 
 __host ntt_batch_context NTB_CTX;
-#ifdef NTB_PROF
-/* ntt_batch_profc: cycles of the whole launch (NTB_PERF) and per phase (NTB_PH) */
-__host uint64_t NTB_PERF;
-/* cycles per phase (tasklet 0, measured between the barriers that end each phase):
-   0 load + twiddle, 1 bit reversal, 2..5 radix-4 passes, 6 store (+ twiddle), 7 table load */
-__host uint64_t NTB_PH[8];
-#define PH(i)                                      \
-    do                                             \
-    {                                              \
-        if (tid == 0)                              \
-        {                                          \
-            const uint64_t _c = perfcounter_get(); \
-            NTB_PH[i] += _c - ph_last;             \
-            ph_last = _c;                          \
-        }                                          \
-    } while (0)
-static uint64_t ph_last;
-#else
-#define PH(i) \
-    do        \
-    {         \
-    } while (0)
-#endif
 __host uint64_t NTB_MRAM_BYTES[NR_TASKLETS];
 BARRIER_INIT(nb_barrier, NR_TASKLETS);
 
@@ -186,7 +163,10 @@ static void dif2(
     }
 }
 
-static inline uint32_t lg2(uint32_t x) { return 31 - __builtin_clz(x); }
+static inline uint32_t lg2(uint32_t x)
+{
+    return 31 - __builtin_clz(x);
+}
 
 /* Every tasklet owns a contiguous block of Bt = E / NR_TASKLETS elements: the stages whose
    blocks fit in Bt run without barriers; the remaining (larger) stages run as passes over
@@ -217,7 +197,6 @@ static void run_rows(
         *bytes += half_m * 8;
     }
     barrier_wait(&nb_barrier);
-    PH(7);
 
     for (uint32_t l = 0; l < limbs; l++)
     {
@@ -256,7 +235,6 @@ static void run_rows(
                             own[c + i] = multiply_uint_mod(own[c + i], twc[i], q, cr);
                 }
             }
-            PH(0);
 
             const uint32_t Q = E >> 2, B2 = E >> 1;
             const uint32_t gq0 = (Q * tid) / NR_TASKLETS, gq1 = (Q * (tid + 1)) / NR_TASKLETS;
@@ -278,12 +256,10 @@ static void run_rows(
                     barrier_wait(&nb_barrier);
                     s--;
                 }
-                PH(2);
                 for (; s >= 2; s -= 2)
                     dif4(s_buf, logm, s, lq0, lq1, W, Ws, sh, q, cr);
                 if (s == 1)
                     dif2(s_buf, logm, 1, lb0, lb1, W, Ws, sh, q, cr);
-                PH(3);
             }
             else
             {
@@ -296,7 +272,6 @@ static void run_rows(
                     dit2(s_buf, logm, s, lb0, lb1, W, Ws, sh, q, cr);
                     s++;
                 }
-                PH(3);
                 barrier_wait(&nb_barrier);
                 for (; s + 1 <= logm; s += 2)
                 {
@@ -308,7 +283,6 @@ static void run_rows(
                     dit2(s_buf, logm, s, gb0, gb1, W, Ws, sh, q, cr);
                     barrier_wait(&nb_barrier);
                 }
-                PH(2);
             }
 
             /* store the own block (ROWS_POST: after its element twiddles) */
@@ -333,7 +307,6 @@ static void run_rows(
                 mram_write(own + c, (__mram_ptr void *)(dbase + (uint64_t)(e0 + c) * 8), n * 8);
                 *bytes += n * 8;
             }
-            PH(6);
         }
     }
     barrier_wait(&nb_barrier);
@@ -391,14 +364,6 @@ int main(void)
         }
     }
     barrier_wait(&nb_barrier);
-#ifdef NTB_PROF
-    if (tid == 0)
-    {
-        ph_last = perfcounter_get();
-        for (int i = 0; i < 8; i++)
-            NTB_PH[i] = 0;
-    }
-#endif
     uint64_t *twc = (uint64_t *)mem_alloc(NTB_CHUNK * 8);
     uint64_t *tile = (uint64_t *)mem_alloc(64 * 8);
     uint64_t *col = (uint64_t *)mem_alloc(8 * 8);
@@ -419,9 +384,5 @@ int main(void)
     NTB_MRAM_BYTES[tid] = bytes;
     barrier_wait(&nb_barrier);
     KCYC_END();
-#ifdef NTB_PROF
-    if (tid == 0)
-        NTB_PERF = perfcounter_get();
-#endif
     return 0;
 }

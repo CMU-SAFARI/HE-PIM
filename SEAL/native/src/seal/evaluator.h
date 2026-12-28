@@ -111,12 +111,12 @@ namespace seal
 
         /** Use UPMEM for negate_inplace */
         #if USE_UPMEM
-        void negate_inplace_upmem(Ciphertext &encrypted, size_t limbs_per_dpu) const;
+        void negate_inplace_upmem(Ciphertext &encrypted) const;
 
-        inline void negate_upmem(const Ciphertext &encrypted, Ciphertext &destination, size_t limbs_per_dpu) const
+        inline void negate_upmem(const Ciphertext &encrypted, Ciphertext &destination) const
         {
             destination = encrypted;
-            negate_inplace_upmem(destination, limbs_per_dpu);
+            negate_inplace_upmem(destination);
         }
         #endif
 
@@ -159,18 +159,18 @@ namespace seal
 
         /** Use UPMEM for add */
         #if USE_UPMEM
-        void add_inplace_upmem(Ciphertext &encrypted1, const Ciphertext &encrypted2, size_t limbs_per_dpu) const;
+        void add_inplace_upmem(Ciphertext &encrypted1, const Ciphertext &encrypted2) const;
 
-        inline void add_upmem(const Ciphertext &encrypted1, const Ciphertext &encrypted2, Ciphertext &destination, size_t limbs_per_dpu) const
+        inline void add_upmem(const Ciphertext &encrypted1, const Ciphertext &encrypted2, Ciphertext &destination) const
         {
             if (&encrypted2 == &destination)
             {
-                add_inplace_upmem(destination, encrypted1, limbs_per_dpu);
+                add_inplace_upmem(destination, encrypted1);
             }
             else
             {
                 destination = encrypted1;
-                add_inplace_upmem(destination, encrypted2, limbs_per_dpu);
+                add_inplace_upmem(destination, encrypted2);
             }
         }
 
@@ -232,19 +232,19 @@ namespace seal
 
         /** Use UPMEM for add */
         #if USE_UPMEM
-        void sub_inplace_upmem(Ciphertext &encrypted1, const Ciphertext &encrypted2, size_t limbs_per_dpu) const;
+        void sub_inplace_upmem(Ciphertext &encrypted1, const Ciphertext &encrypted2) const;
 
-        inline void sub_upmem(const Ciphertext &encrypted1, const Ciphertext &encrypted2, Ciphertext &destination, size_t limbs_per_dpu) const
+        inline void sub_upmem(const Ciphertext &encrypted1, const Ciphertext &encrypted2, Ciphertext &destination) const
         {
             if (&encrypted2 == &destination)
             {
-                sub_inplace_upmem(destination, encrypted1, limbs_per_dpu);
-                negate_inplace_upmem(destination, limbs_per_dpu);
+                sub_inplace_upmem(destination, encrypted1);
+                negate_inplace_upmem(destination);
             }
             else
             {
                 destination = encrypted1;
-                sub_inplace_upmem(destination, encrypted2, limbs_per_dpu);
+                sub_inplace_upmem(destination, encrypted2);
             }
         }
 
@@ -301,8 +301,8 @@ namespace seal
         }
 
         #if USE_UPMEM
-        void transform_to_ntt_inplace_upmem(Ciphertext &encrypted, size_t limbs_per_dpu) const;
-        void transform_from_ntt_inplace_upmem(Ciphertext &encrypted_ntt, size_t limbs_per_dpu) const;
+        void transform_to_ntt_inplace_upmem(Ciphertext &encrypted) const;
+        void transform_from_ntt_inplace_upmem(Ciphertext &encrypted_ntt) const;
 
         #endif
 

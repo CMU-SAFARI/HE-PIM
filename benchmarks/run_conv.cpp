@@ -1,16 +1,11 @@
 /* Conv (diagonal-method plaintext-matrix x ciphertext-vector) on UPMEM vs a
    SEAL reference, and its decoded output vs the true linear map. */
 #include "seal/seal.h"
+#include "seal/upmem/host/upmem_backend.h"
 #include <iostream>
 #include <vector>
 using namespace std;
 using namespace seal;
-
-namespace seal { namespace upmem { namespace upmem_backend {
-void conv_upmem(
-    const Ciphertext &, const vector<int> &, const vector<Plaintext> &, const GaloisKeys &, const SEALContext &,
-    Ciphertext &);
-}}} // namespace seal::upmem::upmem_backend
 
 int main()
 {
@@ -18,7 +13,7 @@ int main()
     EncryptionParameters parms(scheme_type::ckks);
     parms.set_poly_modulus_degree(N);
     parms.set_coeff_modulus(CoeffModulus::Create(N, { 60, 40, 60 }));
-    SEALContext context(parms, 64, 128);
+    SEALContext context(parms);
     KeyGenerator keygen(context);
     PublicKey pk;
     keygen.create_public_key(pk);

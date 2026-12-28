@@ -80,6 +80,15 @@ __global__ static void perm_add_kernel(
     }
 }
 
+/* name of the GPU, for the CSV output */
+static const char *gpu_name()
+{
+    static cudaDeviceProp prop;
+    if (!prop.name[0])
+        cudaGetDeviceProperties(&prop, 0);
+    return prop.name;
+}
+
 static double now_ms()
 {
     return chrono::duration<double, milli>(chrono::steady_clock::now().time_since_epoch()).count();
@@ -207,8 +216,8 @@ int main(int argc, char **argv)
             sort(te.begin(), te.end());
             sort(th.begin(), th.end());
             printf(
-                "tab2,%s,%zu,A100,%.4f,%.4f,%.4f,%d,%.4f,%.2e\n", w, limbs, te[r / 2], te.front(), te.back(), r,
-                th[r / 2], check ? check() : 0.0);
+                "tab2,%s,%zu,%s,%.4f,%.4f,%.4f,%d,%.4f,%.2e\n", w, limbs, gpu_name(), te[r / 2], te.front(), te.back(),
+                r, th[r / 2], check ? check() : 0.0);
             fflush(stdout);
         };
         /* c: ct in coefficient form; x: a copy of ct in NTT form */
@@ -324,7 +333,7 @@ int main(int argc, char **argv)
         if (prof)
             cudaProfilerStop();
         sort(t.begin(), t.end());
-        printf("row,%s,%zu,A100,%.3f,%.2e\n", w, limbs, t[t.size() / 2], check ? check() : 0.0);
+        printf("row,%s,%zu,%s,%.3f,%.2e\n", w, limbs, gpu_name(), t[t.size() / 2], check ? check() : 0.0);
         fflush(stdout);
     };
     /* max |decode - expected| over the first 1024 slots */

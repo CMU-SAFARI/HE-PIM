@@ -1,15 +1,11 @@
 /* Deferred scale-down: sum_k (x * w_k) with (1) eager rescale after each PMul,
    vs (2) accumulate at high scale then rescale once. Same result, n rescales -> 1. */
 #include "seal/seal.h"
+#include "seal/upmem/host/upmem_backend.h"
 #include <iostream>
 #include <vector>
 using namespace std;
 using namespace seal;
-
-namespace seal { namespace upmem { namespace upmem_backend {
-void pmult(Ciphertext &, const Plaintext, std::size_t, const SEALContext &, Ciphertext &, const size_t);
-void rescale_upmem(Ciphertext &, const SEALContext &);
-}}} // namespace seal::upmem::upmem_backend
 
 using namespace seal::upmem::upmem_backend;
 
@@ -19,7 +15,7 @@ int main()
     EncryptionParameters parms(scheme_type::ckks);
     parms.set_poly_modulus_degree(N);
     parms.set_coeff_modulus(CoeffModulus::Create(N, { 60, 40, 40, 40 }));
-    SEALContext context(parms, 64, 128);
+    SEALContext context(parms);
     KeyGenerator keygen(context);
     PublicKey pk;
     keygen.create_public_key(pk);
@@ -49,7 +45,7 @@ int main()
     {
         Ciphertext t = cx;
         Ciphertext u;
-        pmult(t, W[k], 0, context, u, 1);
+        pmul(t, W[k], context);
         t.scale() = cx.scale() * W[k].scale();
         rescale_upmem(t, context);
         eager_rs++;
@@ -66,7 +62,7 @@ int main()
     {
         Ciphertext t = cx;
         Ciphertext u;
-        pmult(t, W[k], 0, context, u, 1);
+        pmul(t, W[k], context);
         t.scale() = cx.scale() * W[k].scale();
         if (k == 0)
             sd = t;

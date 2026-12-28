@@ -1,7 +1,7 @@
 /*
  * Stand-in for ew_tile.c used by the DPU-time breakdown of Section VII:
- * counts the 64-bit modular multiplications (HEPIM_MULCNT) and modular additions/subtractions/reduction compares (HEPIM_ADDCNT) per tasklet; results are correct.
- * Everything else is unchanged.
+ * counts the 64-bit modular multiplications (HEPIM_MULCNT) and modular additions/subtractions/reduction compares
+ * (HEPIM_ADDCNT) per tasklet; results are correct. Everything else is unchanged.
  */
 #include <stddef.h>
 #include <stdint.h>

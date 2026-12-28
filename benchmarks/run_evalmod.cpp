@@ -1,15 +1,11 @@
 /* EvalMod: homomorphic degree-4 polynomial f(x)=prod(x-root_k) via CMul+relin+
    rescale on PIM, vs plaintext f(x) and a SEAL reference (decode). */
 #include "seal/seal.h"
+#include "seal/upmem/host/upmem_backend.h"
 #include <iostream>
 #include <vector>
 using namespace std;
 using namespace seal;
-
-namespace seal { namespace upmem { namespace upmem_backend {
-void rescale_upmem(Ciphertext &, const SEALContext &);
-void evalpoly_upmem(Ciphertext, const vector<double> &, double, const RelinKeys &, const SEALContext &, Ciphertext &);
-}}} // namespace seal::upmem::upmem_backend
 
 int main()
 {
@@ -17,7 +13,7 @@ int main()
     EncryptionParameters parms(scheme_type::ckks);
     parms.set_poly_modulus_degree(N);
     parms.set_coeff_modulus(CoeffModulus::Create(N, { 60, 40, 40, 40 }));
-    SEALContext context(parms, 64, 128);
+    SEALContext context(parms);
     cout << "keyswitch=" << context.using_keyswitching() << "\n";
     KeyGenerator keygen(context);
     PublicKey pk;
@@ -39,7 +35,7 @@ int main()
 
     // UPMEM eval
     Ciphertext pim;
-    seal::upmem::upmem_backend::evalpoly_upmem(cx, roots, scale, rk, context, pim);
+    seal::upmem::upmem_backend::evalpoly_upmem(cx, roots, rk, context, pim);
     Plaintext ppim;
     dec.decrypt(pim, ppim);
     vector<double> outm;

@@ -1,6 +1,6 @@
 /*
  * Stand-in for ew_tile.c used by the DPU-time breakdown of Section VII:
- * modular multiplication, modular addition/subtraction, and MRAM<->WRAM DMA are all removed (_fast + _noadd + _nodma).
+ * one instruction replaces each modular multiplication, addition, and subtraction, and there are no MRAM accesses.
  * Everything else is unchanged. The results are incorrect. Use this kernel only for timing.
  */
 #define HEPIM_HWMUL 1 /* no Shoup factors with a hardware multiplier */

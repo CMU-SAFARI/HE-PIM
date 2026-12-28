@@ -2,15 +2,11 @@
    then add, vs (2) lazy - add the size-3 products then relinearize once.
    Same decrypted result, but 1 key-switch instead of n. */
 #include "seal/seal.h"
+#include "seal/upmem/host/upmem_backend.h"
 #include <iostream>
 #include <vector>
 using namespace std;
 using namespace seal;
-
-namespace seal { namespace upmem { namespace upmem_backend {
-void upmem_ckks_multiply_3poly(Ciphertext &, const Ciphertext &, const SEALContext &, Ciphertext &, const size_t);
-void relinearize_upmem(Ciphertext &, const RelinKeys &, const SEALContext &);
-}}} // namespace seal::upmem::upmem_backend
 
 using namespace seal::upmem::upmem_backend;
 
@@ -20,7 +16,7 @@ int main()
     EncryptionParameters parms(scheme_type::ckks);
     parms.set_poly_modulus_degree(N);
     parms.set_coeff_modulus(CoeffModulus::Create(N, { 60, 40, 40, 40 }));
-    SEALContext context(parms, 64, 128);
+    SEALContext context(parms);
     KeyGenerator keygen(context);
     PublicKey pk;
     keygen.create_public_key(pk);
@@ -48,7 +44,7 @@ int main()
         Ciphertext p = x;
         p.resize(context, x.parms_id(), 3);
         Ciphertext u;
-        upmem_ckks_multiply_3poly(p, y, context, u, 1);
+        cmul(p, y, context);
         p.scale() = x.scale() * y.scale();
         return p;
     };

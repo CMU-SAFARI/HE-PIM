@@ -24,6 +24,7 @@
      row,lola,<layer>,pim_ms,cpu_ms      per layer and total
      check,lola,<rel_err>,<PASS|FAIL> */
 #include "seal/seal.h"
+#include "seal/upmem/host/upmem_backend.h"
 #include "seal/upmem/host/lc_layout.h"
 #include <algorithm>
 #include <chrono>
@@ -37,17 +38,6 @@
 using namespace std;
 using namespace seal;
 
-namespace seal { namespace upmem { namespace upmem_backend {
-void hadd(Ciphertext &, const Ciphertext &, size_t, const SEALContext &, Ciphertext &, const size_t);
-void upmem_ckks_multiply_3poly(Ciphertext &, const Ciphertext &, const SEALContext &, Ciphertext &, const size_t);
-void relinearize_upmem(Ciphertext &, const RelinKeys &, const SEALContext &);
-void rescale_upmem(Ciphertext &, const SEALContext &);
-void rotate_upmem(Ciphertext &, int, const GaloisKeys &, const SEALContext &);
-void rotate_hoisted_upmem(
-    const Ciphertext &, const vector<int> &, const GaloisKeys &, const SEALContext &, vector<Ciphertext> &);
-void rotate_sum_upmem(
-    const vector<Ciphertext> &, const vector<int> &, const GaloisKeys &, const SEALContext &, Ciphertext &);
-}}} // namespace seal::upmem::upmem_backend
 namespace ub = seal::upmem::upmem_backend;
 namespace lc = seal::upmem::upmem_backend::lc;
 
@@ -195,8 +185,7 @@ static void square(Env &E, bool pim, Ciphertext &c)
     {
         Ciphertext a = c;
         a.resize(*E.ctx, c.parms_id(), 3);
-        Ciphertext unused;
-        ub::upmem_ckks_multiply_3poly(a, c, *E.ctx, unused, 1);
+        ub::cmul(a, c, *E.ctx);
         a.scale() = c.scale() * c.scale();
         KS(ub::relinearize_upmem(a, E.rk, *E.ctx));
         ub::rescale_upmem(a, *E.ctx);
@@ -251,7 +240,7 @@ static Ciphertext lola(
         if (c == 0)
             h = part[0];
         else if (pim)
-            ub::hadd(h, part[0], 2, *E.ctx, h, 1);
+            ub::hadd(h, part[0], 2, *E.ctx);
         else
             E.ev->add_inplace(h, part[0]);
     }
@@ -342,7 +331,7 @@ int main(int argc, char **argv)
     };
     if (g_debug)
     {
-        /* plaintext reference of the input, then both pipelines layer by layer */
+        /* both pipelines, compared layer by layer */
         vector<Ciphertext> sp, sc;
         Layers dl;
         g_snap = &sp;
@@ -407,5 +396,5 @@ int main(int argc, char **argv)
     }
     const double rel = err / mag;
     printf("check,lola,%.3e,%s,level=%zu,mag=%.3e\n", rel, rel < 1e-3 ? "PASS" : "FAIL", oc.coeff_modulus_size(), mag);
-    return 0;
+    return rel < 1e-3 ? 0 : 1;
 }

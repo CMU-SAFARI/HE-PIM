@@ -1,16 +1,18 @@
 # Reproducing the paper
 
-Every result has three steps. An experiment script measures it and writes to `out/`, our raw measurements are in `results/`, and a script in `analysis/` turns the measurements into the table or figure. To analyze your own measurements, copy them over the files of the same name in a copy of `results/` and set `HEPIM_RESULTS=<copy>`.
+Every result has three steps. An experiment script measures it and writes to `out/`, our raw measurements are in `results/`, and a script in `analysis/` turns the measurements into the table or figure. To analyze your own measurements, copy them over the files of the same name in a copy of `results/`, delete `pim/figure5_scaling/rerun` from the copy, and set `HEPIM_RESULTS=<copy>`.
+
+The version in the table applies to the experiment script. Run the scripts in `baselines/` and `analysis/` from `main`.
 
 | Result | Version | Experiment | Data | Script |
 |---|---|---|---|---|
-| Table 1 | any | `baselines/cpu/run.sh counters`, `baselines/gpu/run.sh counters` | `cpu/counters`, `gpu/ncu` | `tables.py` |
+| Table 1 | `main` | `baselines/cpu/run.sh counters`, `baselines/gpu/run.sh counters` | `cpu/counters`, `gpu/ncu` | `tables.py` |
 | Table 4 | `section6` | `experiments/table4.sh`, `experiments/table5.sh` | `pim/table4`, `pim/table5` | `tables.py` |
 | Table 5 | `section6` | `experiments/table5.sh` | `pim/table5` | `tables.py` |
-| Tables 4 and 5, CPU | any | `baselines/cpu/run.sh latency` | `cpu` | `tables.py` |
+| Tables 4 and 5, CPU | `main` | `baselines/cpu/run.sh latency` | `cpu` | `tables.py` |
 | Conv on the CPU | `main` | `baselines/cpu/run.sh conv_hoist` | `cpu` | `tables.py`, `figure5.py` |
-| Tables 4 and 5, GPU | any | `baselines/gpu/run.sh latency` | `gpu` | `tables.py` |
-| §III, throughput | any | `baselines/cpu/run.sh throughput` | `cpu/throughput` | `tables.py` |
+| Tables 4 and 5, GPU | `main` | `baselines/gpu/run.sh latency` | `gpu` | `tables.py` |
+| §III, throughput | `main` | `baselines/cpu/run.sh throughput` | `cpu/throughput` | `tables.py` |
 | Figure 4(a), (b) | `section6` | `experiments/figure4_layout.sh` | `pim/figure4_layout` | `figure4.py` |
 | Figure 4(c), (d) | `section6` | `experiments/figure4_sweeps.sh` | `pim/figure4_sweeps` | `figure4.py` |
 | Figure 5 | `section6` | `experiments/figure5_scaling.sh` | `pim/figure5_scaling`, `cpu` | `figure5.py` |
@@ -18,6 +20,7 @@ Every result has three steps. An experiment script measures it and writes to `ou
 | Figure 6(b), LoLA-x² | `section6` | `experiments/figure6_lola.sh`, `baselines/cpu/run.sh lola_hoist` | `pim/figure6_lola`, `cpu` | `figure6.py` |
 | Figure 6(b), LeNet-ReLU | `bootstrapping` | see `nexus/README.md` on that branch | `pim/figure6_lenet`, `cpu/lenet_hoist.csv` | `figure6.py` |
 | §VI, bootstrapping | `bootstrapping` | see `nexus/README.md` on that branch | `pim/bootstrapping` | `tables.py` |
+| Cost of 32-bit and 64-bit modular multiplication | `main` | `benchmarks/modmul_width/build_run.sh` | `pim/modmul_width` | none |
 | Figure 7 | `main` | `experiments/figure7_future.sh` | `future` | `design_model.py`, then `figure7.py` |
 
 The names in the code differ from those in the paper for four workloads. `bconv` is BasisExt, `bconv_KL` is BConv, `evalmod` is PolyEval, and `conv32` is Conv on a 32 x 32 input.

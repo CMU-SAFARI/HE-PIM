@@ -10,16 +10,17 @@ Guide 13.4, Table 5: 64 for CC 8.0 and 9.0), BW = HBM bandwidth (NVIDIA specs).
 The estimate scales each workload's measured A100 latency (Table 5) by the
 profile-weighted ratio t_H100 / t_A100 of its kernels.
 Boost clocks and SM counts are those of NVIDIA's specifications. The H100 SXM5 clock (1980 MHz) follows from its FP32 rate.
-Usage: python3 analysis/h100_estimate.py [output.csv]"""
+Usage: python3 analysis/h100_estimate.py [output.csv]     (default: figures/h100_estimate.csv)"""
 import csv
 import os
 import sys
 from collections import defaultdict
 
 import data
+import style
 
 NCU = data.path("gpu", "ncu")
-OUT = sys.argv[1] if len(sys.argv) > 1 else data.path("future", "h100_estimate.csv")
+OUT = sys.argv[1] if len(sys.argv) > 1 else style.output("h100_estimate.csv")
 GPU = {
     'A100-80GB-PCIe': dict(sm=108, mhz=1410, bw=1935e9),
     'H100-PCIe': dict(sm=114, mhz=1755, bw=2000e9),
@@ -27,13 +28,16 @@ GPU = {
 }
 P = {g: v['sm'] * v['mhz'] * 1e6 * 64 for g, v in GPU.items()}
 A = 'A100-80GB-PCIe'
+
+
 def kernels(path):
     """kernel instances: (name, time_s, dram_bytes)"""
     rows = defaultdict(dict)
     with open(path) as f:
         lines = [l for l in f if l.startswith('"')]
     for r in csv.reader(lines):
-        if r[0] == 'ID': continue
+        if r[0] == 'ID':
+            continue
         key = (r[0], r[4])
         v = float(r[-1].replace(',', ''))
         rows[key][r[-3]] = v
@@ -43,17 +47,20 @@ def kernels(path):
         b = m.get('dram__bytes_read.sum', 0) + m.get('dram__bytes_write.sum', 0)
         out.append((name, t, b))
     return out
-# Cheddar latencies on the A100 (ms), and which profile represents each workload
+
+
+MEASURED, OPERATIONS = data.gpu("cheddar_lv24.csv"), data.operations("gpu", "cheddar_operations_lv24.csv")
+# workload: the profile that represents it, and its measured latency on the A100 (ms)
 WL = {
-    'hmult': ('cheddar_prim_hmult_lv24.csv', 1.56),
-    'relin': ('cheddar_prim_relin_lv24.csv', 1.23),
-    'hrot': ('cheddar_prim_rotate_lv24.csv', 1.23),
-    'conv32': ('cheddar_prim_rotate_lv24.csv', 69.42),   # no Conv profile: Conv is dominated by its 58 rotations
-    'polyeval': ('cheddar_evalmod_lv24.csv', 4.07),
-    'basisext': ('cheddar_prim_relin_lv24.csv', 0.66),   # no ModUp profile: key switching kernels
-    'hadd': ('cheddar_prim_hadd_lv24.csv', 0.04),
-    'cmul': ('cheddar_prim_cmul_lv24.csv', 0.05),
-    'pmul': ('cheddar_prim_pmul_lv24.csv', 0.051),
+    'hmult': ('cheddar_prim_hmult_lv24.csv', MEASURED['prim_hmult']),
+    'relin': ('cheddar_prim_relin_lv24.csv', MEASURED['prim_relin']),
+    'hrot': ('cheddar_prim_rotate_lv24.csv', MEASURED['prim_rotate']),
+    'conv32': ('cheddar_prim_rotate_lv24.csv', data.gpu_conv('cheddar')),  # no Conv profile: its 58 rotations dominate
+    'polyeval': ('cheddar_evalmod_lv24.csv', MEASURED['evalmod']),
+    'basisext': ('cheddar_prim_relin_lv24.csv', data.gpu('cheddar_bconv_lv24.csv')['bconv']),  # key switching kernels
+    'hadd': ('cheddar_prim_hadd_lv24.csv', MEASURED['prim_hadd']),
+    'cmul': ('cheddar_prim_cmul_lv24.csv', MEASURED['prim_cmul']),
+    'pmul': ('cheddar_prim_pmul_lv24.csv', OPERATIONS['pmul']),
 }
 rows = []
 for w, (f, ms) in WL.items():
@@ -67,5 +74,7 @@ for w, (f, ms) in WL.items():
                          speedup=round(tA / tH, 3), a100_ms=ms, est_ms=round(ms * tH / tA, 4)))
 with open(OUT, 'w', newline='') as f:
     wr = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
-    wr.writeheader(); wr.writerows(rows)
-for r in rows: print(r)
+    wr.writeheader()
+    wr.writerows(rows)
+for r in rows:
+    print(r)

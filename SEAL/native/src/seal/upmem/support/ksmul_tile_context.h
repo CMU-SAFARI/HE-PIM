@@ -25,23 +25,26 @@
 #define KST_SHOUP_OP 2
 
 #ifdef __cplusplus
-namespace seal {
-namespace upmem {
-namespace upmem_backend {
-#endif
-typedef struct
+namespace seal
 {
-    uint32_t M; /* coefficients in this slice, multiple of KST_BS */
-    uint32_t L; /* decomposition digits */
-    uint64_t modulus;
-    uint64_t const_ratio[3];
-    uint64_t off_op, off_k0, off_k1, off_out;
-    uint32_t mode;
-    uint32_t _pad;
-    uint64_t off_ops, off_k0s, off_k1s;
-} ksmul_tile_context;
+    namespace upmem
+    {
+        namespace upmem_backend
+        {
+#endif
+            typedef struct
+            {
+                uint32_t M; /* coefficients in this slice, multiple of KST_BS */
+                uint32_t L; /* decomposition digits */
+                uint64_t modulus;
+                uint64_t const_ratio[3];
+                uint64_t off_op, off_k0, off_k1, off_out;
+                uint32_t mode;
+                uint32_t _pad;
+                uint64_t off_ops, off_k0s, off_k1s;
+            } ksmul_tile_context;
 #ifdef __cplusplus
-}
-}
+        }
+    }
 }
 #endif

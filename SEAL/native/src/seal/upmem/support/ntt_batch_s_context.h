@@ -11,23 +11,26 @@
 #include "seal/upmem/support/ntt_batch_context.h"
 
 #ifdef __cplusplus
-namespace seal {
-namespace upmem {
-namespace upmem_backend {
-#endif
-typedef struct
+namespace seal
 {
-    uint32_t limbs;
-    uint32_t nsteps; /* low 16 bits: steps; bit 16: shoup */
-    uint32_t ntab; /* tables */
-    uint32_t _pad;
-    uint64_t off_q; /* q[ntab] */
-    uint64_t off_cr; /* cr[3 * ntab] */
-    uint64_t off_tid; /* tid[limbs] (uint32, 8-byte padded) */
-    ntb_step step[NTB_MAX_STEPS];
-} ntt_batch_s_context;
+    namespace upmem
+    {
+        namespace upmem_backend
+        {
+#endif
+            typedef struct
+            {
+                uint32_t limbs;
+                uint32_t nsteps; /* low 16 bits: steps; bit 16: shoup */
+                uint32_t ntab; /* tables */
+                uint32_t _pad;
+                uint64_t off_q; /* q[ntab] */
+                uint64_t off_cr; /* cr[3 * ntab] */
+                uint64_t off_tid; /* tid[limbs] (uint32, 8-byte padded) */
+                ntb_step step[NTB_MAX_STEPS];
+            } ntt_batch_s_context;
 #ifdef __cplusplus
-}
-}
+        }
+    }
 }
 #endif

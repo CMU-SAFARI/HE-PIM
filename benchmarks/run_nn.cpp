@@ -1,19 +1,11 @@
 /* A small neural network on the DPUs (one linear layer with Conv, then a square
    activation), compared with the same sequence of SEAL operations on the CPU. */
 #include "seal/seal.h"
+#include "seal/upmem/host/upmem_backend.h"
 #include <iostream>
 #include <vector>
 using namespace std;
 using namespace seal;
-
-namespace seal { namespace upmem { namespace upmem_backend {
-void conv_upmem(
-    const Ciphertext &, const vector<int> &, const vector<Plaintext> &, const GaloisKeys &, const SEALContext &,
-    Ciphertext &);
-void upmem_ckks_multiply_3poly(Ciphertext &, const Ciphertext &, const SEALContext &, Ciphertext &, const size_t);
-void relinearize_upmem(Ciphertext &, const RelinKeys &, const SEALContext &);
-void rescale_upmem(Ciphertext &, const SEALContext &);
-}}} // namespace seal::upmem::upmem_backend
 
 using namespace seal::upmem::upmem_backend;
 
@@ -23,7 +15,7 @@ int main()
     EncryptionParameters parms(scheme_type::ckks);
     parms.set_poly_modulus_degree(N);
     parms.set_coeff_modulus(CoeffModulus::Create(N, { 60, 40, 40, 60 }));
-    SEALContext context(parms, 64, 128);
+    SEALContext context(parms);
     KeyGenerator keygen(context);
     PublicKey pk;
     keygen.create_public_key(pk);
@@ -67,7 +59,7 @@ int main()
     Ciphertext a = z;
     a.resize(context, z.parms_id(), 3);
     Ciphertext un;
-    upmem_ckks_multiply_3poly(a, z, context, un, 1);
+    cmul(a, z, context);
     a.scale() = z.scale() * z.scale();
     relinearize_upmem(a, rk, context);
     rescale_upmem(a, context);

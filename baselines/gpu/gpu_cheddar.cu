@@ -39,6 +39,15 @@ using Ct = Ciphertext<word>;
 using Pt = Plaintext<word>;
 using Cst = Constant<word>;
 
+/* name of the GPU, for the CSV output */
+static const char *gpu_name()
+{
+    static cudaDeviceProp prop;
+    if (!prop.name[0])
+        cudaGetDeviceProperties(&prop, 0);
+    return prop.name;
+}
+
 static double now_ms()
 {
     return chrono::duration<double, milli>(chrono::steady_clock::now().time_since_epoch()).count();
@@ -187,8 +196,8 @@ int main(int argc, char **argv)
             sort(te.begin(), te.end());
             sort(th.begin(), th.end());
             printf(
-                "tab2,%s,%d,A100,%.4f,%.4f,%.4f,%d,%.4f,%.2e\n", w, nq, te[r / 2], te.front(), te.back(), r, th[r / 2],
-                check ? check() : 0.0);
+                "tab2,%s,%d,%s,%.4f,%.4f,%.4f,%d,%.4f,%.2e\n", w, nq, gpu_name(), te[r / 2], te.front(), te.back(), r,
+                th[r / 2], check ? check() : 0.0);
             fflush(stdout);
         };
         /* mismatches between two device polynomials of nq limbs, compared mod each main prime */
@@ -273,7 +282,7 @@ int main(int argc, char **argv)
         if (prof)
             cudaProfilerStop();
         sort(t.begin(), t.end());
-        printf("row,%s,%d,A100,%.3f,%.2e\n", w, limbs, t[t.size() / 2], check ? check() : 0.0);
+        printf("row,%s,%d,%s,%.3f,%.2e\n", w, limbs, gpu_name(), t[t.size() / 2], check ? check() : 0.0);
         fflush(stdout);
     };
     auto err = [&](const Ct &c, function<double(int)> expect) {

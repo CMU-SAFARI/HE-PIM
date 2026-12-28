@@ -124,7 +124,7 @@ namespace seal
     } // namespace
 
 #if USE_UPMEM
-    void Evaluator::transform_to_ntt_inplace_upmem(Ciphertext &encrypted, size_t limbs_per_dpu) const
+    void Evaluator::transform_to_ntt_inplace_upmem(Ciphertext &encrypted) const
     {
         // Verify parameters.
         if (!is_metadata_valid_for(encrypted, context_) || !is_buffer_valid(encrypted))
@@ -142,7 +142,7 @@ namespace seal
             throw invalid_argument("encrypted is already in NTT form");
         }
   
-        upmem_backend::perform_ntt(encrypted, context_, upmem_backend::forward, limbs_per_dpu);
+        upmem_backend::perform_ntt(encrypted, context_, upmem_backend::forward);
 
         // Finally change the is_ntt_transformed flag
         encrypted.is_ntt_form() = true;
@@ -155,7 +155,7 @@ namespace seal
 #endif
     }
 
-    void Evaluator::transform_from_ntt_inplace_upmem(Ciphertext &encrypted_ntt, size_t limbs_per_dpu) const
+    void Evaluator::transform_from_ntt_inplace_upmem(Ciphertext &encrypted_ntt) const
     {
         // Verify parameters.
         if (!is_metadata_valid_for(encrypted_ntt, context_) || !is_buffer_valid(encrypted_ntt))
@@ -173,7 +173,7 @@ namespace seal
             throw invalid_argument("encrypted_ntt is not in NTT form");
         }
 
-        upmem_backend::perform_ntt(encrypted_ntt, context_, upmem_backend::inverse, limbs_per_dpu);
+        upmem_backend::perform_ntt(encrypted_ntt, context_, upmem_backend::inverse);
 
         // Finally change the is_ntt_transformed flag
         encrypted_ntt.is_ntt_form() = false;
@@ -224,7 +224,7 @@ namespace seal
     }
 
 #if USE_UPMEM
-    void Evaluator::negate_inplace_upmem(Ciphertext &encrypted, size_t limbs_per_dpu) const
+    void Evaluator::negate_inplace_upmem(Ciphertext &encrypted) const
     {
         // Verify parameters.
         if (!is_metadata_valid_for(encrypted, context_) || !is_buffer_valid(encrypted))
@@ -232,7 +232,7 @@ namespace seal
             throw invalid_argument("encrypted is not valid for encryption parameters");
         }
 
-        upmem_backend::negate(encrypted, context_, limbs_per_dpu);
+        upmem_backend::negate(encrypted, context_);
 
 #ifdef SEAL_THROW_ON_TRANSPARENT_CIPHERTEXT
         // Transparent ciphertext output is not allowed.
@@ -332,7 +332,7 @@ namespace seal
     }
 
 #if USE_UPMEM
-    void Evaluator::add_inplace_upmem(Ciphertext &encrypted1, const Ciphertext &encrypted2, size_t limbs_per_dpu) const
+    void Evaluator::add_inplace_upmem(Ciphertext &encrypted1, const Ciphertext &encrypted2) const
     {
         // Verify parameters.
         if (!is_metadata_valid_for(encrypted1, context_) || !is_buffer_valid(encrypted1))
@@ -388,7 +388,7 @@ namespace seal
 
             // Add ciphertexts
 
-            upmem_backend::hadd(encrypted1, encrypted2, min_count, context_, encrypted1, limbs_per_dpu);
+            upmem_backend::hadd(encrypted1, encrypted2, min_count, context_);
 
             // Copy the remainding polys of the array with larger count into encrypted1
             if (encrypted1_size < encrypted2_size)
@@ -520,7 +520,7 @@ namespace seal
     }
 
 #if USE_UPMEM
-    void Evaluator::sub_inplace_upmem(Ciphertext &encrypted1, const Ciphertext &encrypted2, size_t limbs_per_dpu) const
+    void Evaluator::sub_inplace_upmem(Ciphertext &encrypted1, const Ciphertext &encrypted2) const
     {
         // Verify parameters.
         if (!is_metadata_valid_for(encrypted1, context_) || !is_buffer_valid(encrypted1))
@@ -576,7 +576,7 @@ namespace seal
 
             // Add ciphertexts
 
-            upmem_backend::hsub(encrypted1, encrypted2, min_count, context_, encrypted1, limbs_per_dpu);
+            upmem_backend::hsub(encrypted1, encrypted2, min_count, context_);
 
             // Copy the remainding polys of the array with larger count into encrypted1
             if (encrypted1_size < encrypted2_size)

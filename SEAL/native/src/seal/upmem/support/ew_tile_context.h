@@ -18,25 +18,28 @@
 #define EW_NEG 5 /* (-a0, -a1)                         */
 
 #ifdef __cplusplus
-namespace seal {
-namespace upmem {
-namespace upmem_backend {
-#endif
-typedef struct
+namespace seal
 {
-    uint32_t mode;
-    uint32_t rows; /* row segments on this DPU (<= 64) */
-    uint32_t M; /* coefficients per row, multiple of EW_BS */
-    uint32_t shoup; /* 1: PMUL/SMUL use Shoup factors of the constant operand */
-    /* MRAM heap byte offsets */
-    uint64_t off_a0, off_a1, off_b0, off_b1;
-    uint64_t off_o0, off_o1, off_o2;
-    uint64_t off_q, off_cr, off_s;
-    uint64_t off_bs; /* PMUL with shoup: Shoup factors of b0, [rows][M] */
-    uint64_t off_ss; /* SMUL with shoup: Shoup factor of s, one per row */
-} ew_tile_context;
+    namespace upmem
+    {
+        namespace upmem_backend
+        {
+#endif
+            typedef struct
+            {
+                uint32_t mode;
+                uint32_t rows; /* row segments on this DPU */
+                uint32_t M; /* coefficients per row, multiple of EW_BS */
+                uint32_t shoup; /* 1: PMUL/SMUL use Shoup factors of the constant operand */
+                /* MRAM heap byte offsets */
+                uint64_t off_a0, off_a1, off_b0, off_b1;
+                uint64_t off_o0, off_o1, off_o2;
+                uint64_t off_q, off_cr, off_s;
+                uint64_t off_bs; /* PMUL with shoup: Shoup factors of b0, [rows][M] */
+                uint64_t off_ss; /* SMUL with shoup: Shoup factor of s, one per row */
+            } ew_tile_context;
 #ifdef __cplusplus
-}
-}
+        }
+    }
 }
 #endif

@@ -20,7 +20,10 @@ BARRIER_INIT(bp_bar, NR_TASKLETS);
 #define BCP_BS 64 /* coefficients per tasklet block (2 x 512 B of WRAM) */
 extern int bp_main(void);
 
-int main(void) { return bp_main(); }
+int main(void)
+{
+    return bp_main();
+}
 
 int bp_main()
 {

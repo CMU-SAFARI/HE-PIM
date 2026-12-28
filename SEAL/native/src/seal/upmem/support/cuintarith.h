@@ -1,3 +1,5 @@
+/* C version of native/src/seal/util/uintarith.h, for the DPU kernels.
+   Derived from Microsoft SEAL. Copyright (c) Microsoft Corporation. MIT license (see SEAL/LICENSE). */
 #ifndef C_UINTARITH_H
 #define C_UINTARITH_H
 
