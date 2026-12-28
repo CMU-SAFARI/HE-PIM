@@ -124,9 +124,11 @@ class ConvModel:
         if not on_cpu:
             v = {w: x["total"] for w, x in d.items()}
             self.rot = v["prim_rotate"]
-            # rotation keys that fit in the 39 MiB key region of a DPU, and the extra latency of one that does not
-            self.slots = (39 << 20) // (2 * (limbs - 1) * (65536 // d["conv32"]["k"]) * 8)
-            self.miss = max(0.0, (v["conv32_cold"] - v["conv32"]) / 58)
+            # rotation keys that fit in the 47 MiB key region of a DPU, which stores each key with its Shoup factors and
+            # reserves space for one streamed key, and the extra latency of a key that does not fit
+            size = 4 * (limbs - 1) * (65536 // d["conv32"]["k"]) * 8
+            self.slots = (47 << 20) // size - 1
+            self.miss = max(0.0, (v["conv32_cold"] - v["conv32"]) / min(58, self.slots))
             # inner sum = a + b t1 + t2 (c + e t1), fitted to t1 in {10, 30} and t2 in {1, 8}
             p = {(t1, j): v[f"prim_inner_t{t1}_j{j}"] for t1 in (10, 30) for j in (1, 8)}
             d10, d30 = p[10, 8] - p[10, 1], p[30, 8] - p[30, 1]
@@ -145,8 +147,7 @@ class ConvModel:
             return cts * (s["modup"] + s["baby"] * (t1 - 1) / (b - 1) + s["inner"] * t1 * t2 / (b * g)
                           + s["giant"] * (t2 - 1) / (g - 1) + s["moddown"])
         keys = (t1 - 1) + (t2 - 1)
-        rot = self.rot + (self.miss if keys > self.slots else 0.0)
-        return cts * (keys * rot + self.inner(t1, t2))
+        return cts * (keys * self.rot + max(0, keys - self.slots) * self.miss + self.inner(t1, t2))
 
     def __call__(self, img):
         return self.conv32 if img == 32 else self.scale * self._compose(diagonals(img), ciphertexts(img))
