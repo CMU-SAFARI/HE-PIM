@@ -458,10 +458,12 @@ int main(int argc, char **argv)
             vector<double> t;
             for (int i = 0; i < r; i++)
             {
-                prepare(); /* not timed */
+                prepare(); /* neither timed nor counted */
+                perf_ctl("enable\n");
                 double t0 = now_ms();
                 f();
                 t.push_back(now_ms() - t0);
+                perf_ctl("disable\n");
             }
             sort(t.begin(), t.end());
             printf("tab2,%s,%zu,1,%.3f,%.3f,%.3f,%d\n", w, limbs, t[t.size() / 2], t.front(), t.back(), r);

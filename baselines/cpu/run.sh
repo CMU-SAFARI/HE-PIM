@@ -15,10 +15,20 @@ latency() {     # Tables 4 and 5, Figure 5
 }
 counters() {    # Table 1. The events are those of AMD Zen 2; perf counts only the measured runs.
     local EV=cycles,instructions,ls_refills_from_sys.ls_mabresp_lcl_dram,ls_refills_from_sys.ls_mabresp_rmt_dram,ls_hw_pf_dc_fill.ls_mabresp_lcl_dram,ls_hw_pf_dc_fill.ls_mabresp_rmt_dram,l2_pf_miss_l2_l3,l2_pf_miss_l2_hit_l3,l2_pf_hit_l2,l2_cache_req_stat.ic_dc_miss_in_l2,l2_cache_req_stat.ic_dc_hit_in_l2
-    local F W; F=$(mktemp -d); mkfifo "$F/ctl" "$F/ack"
-    for W in prim_hadd prim_cmul prim_relin prim_rotate prim_hmult evalmod; do
+    local F W g; F=$(mktemp -d); mkfifo "$F/ctl" "$F/ack"
+    for W in prim_relin prim_rotate prim_hmult evalmod; do
         REPS=3 ONLY=$W PERF_CTL="$F/ctl" PERF_ACK="$F/ack" one perf stat -D -1 --control "fifo:$F/ctl,$F/ack" -x, -e $EV \
             -o "$OUT/counters/${W}_25.perf" "$BIN/cpu_paper" kernels 25 > "$OUT/counters/${W}_25.csv"
+    done
+    # HAdd and CMul in place, without the copy of a ciphertext. They are short, so we count more runs, and each of the two
+    # event groups fits in the hardware counters.
+    local G=(cycles,instructions,ls_refills_from_sys.ls_mabresp_lcl_dram,ls_refills_from_sys.ls_mabresp_rmt_dram
+             ls_hw_pf_dc_fill.ls_mabresp_lcl_dram,ls_hw_pf_dc_fill.ls_mabresp_rmt_dram,l2_pf_miss_l2_l3)
+    for W in hadd cmul; do
+        for g in 0 1; do
+            REPS=101 ONLY=$W PERF_CTL="$F/ctl" PERF_ACK="$F/ack" one perf stat -D -1 --control "fifo:$F/ctl,$F/ack" -x, -e "${G[$g]}" \
+                -o "$OUT/counters/${W}_25.$g.perf" "$BIN/cpu_paper" tab2 25 > "$OUT/counters/${W}_25.$g.csv"
+        done
     done
     rm -r "$F"
 }
