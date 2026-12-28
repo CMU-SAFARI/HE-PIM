@@ -4,7 +4,7 @@
    primes, hybrid key switching with dnum = 4).
 
    The workloads are those of benchmarks/run_paper.cpp at a matched number of
-   RNS limbs: Conv (BSGS, 32x32 input), EvalMod (degree-4 product tree), and the
+   RNS limbs: Conv (MatVec in the paper, BSGS, 32x32 input), EvalMod (degree-4 product tree), and the
    primitives. Ciphertexts are encrypted at `level`, which holds level + 1 main
    primes (level 25 holds all 26).
 

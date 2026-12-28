@@ -4,9 +4,9 @@
    (the PIM driver), so the rows here are the same computation as its "seal"
    rows: N = 2^16, the chain {60, 59 x (limbs - 2), 60}, scale 2^50.
 
-     conv32   BSGS Conv on a 32x32 input (5x5 kernel, 896 Toeplitz diagonals),
+     conv32   MatVec: BSGS product of a dense matrix (896 diagonals) and a 32x32 input,
               with a complete key switching for every rotation
-     conv32_hoist  the same Conv with the algorithm of the PIM backend: one ModUp
+     conv32_hoist  the same MatVec with the algorithm of the PIM backend: one ModUp
               for all baby steps, fused inner sums, and one ModDown for all giant
               steps (hoisted_conv.h). Two more kinds of rows follow it:
                 step,conv32_hoist,<part>,limbs,ms   parts of the last run

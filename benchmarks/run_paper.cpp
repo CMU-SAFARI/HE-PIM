@@ -5,8 +5,8 @@
    primes {60, 59 x (limbs-2), 60}, the last one special (data L = limbs-1).
 
    Workloads:
-     Conv     BSGS over the T = (I-K+1)*I Toeplitz diagonals of a 32x32 input
-              and a 5x5 kernel: T = 896, t1 = t2 = 30 -> 29 baby and 29 giant
+     Conv     (MatVec in the paper) BSGS product of a dense matrix and a 32x32
+              input. All T = (I-4)*I diagonals are nonzero: T = 896, t1 = t2 = 30 -> 29 baby and 29 giant
               rotations (each a key switch), 896 PMul. On PIM the baby steps are
               hoisted (one shared ModUp), the baby ciphertexts stay on the DPUs
               and each giant step's inner sum is one Shoup multiply-accumulate

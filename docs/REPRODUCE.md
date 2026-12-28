@@ -10,7 +10,7 @@ The version in the table applies to the experiment script. Run the scripts in `b
 | Table 4 | `section6` | `experiments/table4.sh`, `experiments/table5.sh` | `pim/table4`, `pim/table5` | `tables.py` |
 | Table 5 | `section6` | `experiments/table5.sh` | `pim/table5` | `tables.py` |
 | Tables 4 and 5, CPU | `main` | `baselines/cpu/run.sh latency` | `cpu` | `tables.py` |
-| Conv on the CPU | `main` | `baselines/cpu/run.sh conv_hoist` | `cpu` | `tables.py`, `figure5.py` |
+| MatVec on the CPU | `main` | `baselines/cpu/run.sh conv_hoist` | `cpu` | `tables.py`, `figure5.py` |
 | Tables 4 and 5, GPU | `main` | `baselines/gpu/run.sh latency` | `gpu` | `tables.py` |
 | §III, throughput | `main` | `baselines/cpu/run.sh throughput` | `cpu/throughput` | `tables.py` |
 | Figure 4(a), (b) | `section6` | `experiments/figure4_layout.sh` | `pim/figure4_layout` | `figure4.py` |
@@ -23,7 +23,7 @@ The version in the table applies to the experiment script. Run the scripts in `b
 | Cost of 32-bit and 64-bit modular multiplication | `main` | `benchmarks/modmul_width/build_run.sh` | `pim/modmul_width` | none |
 | Figure 7 | `main` | `experiments/figure7_future.sh` | `future/raw`, `future` | `design_model.py`, then `figure7.py` |
 
-The names in the code differ from those in the paper for four workloads. `bconv` is BasisExt, `bconv_KL` is BConv, `evalmod` is PolyEval, and `conv32` is Conv on a 32 x 32 input.
+The names in the code differ from those in the paper for four workloads. `bconv` is BasisExt, `bconv_KL` is BConv, `evalmod` is PolyEval, and `conv32` is MatVec, a dense matrix-vector product, on a 32 x 32 input.
 
 ## Systems of the paper
 
@@ -31,7 +31,7 @@ The names in the code differ from those in the paper for four workloads. `bconv`
 |---|---|
 | PIM | 20 UPMEM modules with 2560 DPUs at 350 MHz, 2 Intel Xeon Silver 4215, 256 GB DDR4, UPMEM SDK 2023.1.0 |
 | CPU | One core of an AMD EPYC 7742, 1 TB DDR4 |
-| GPU | NVIDIA A100 PCIe with 80 GB, CUDA 12.2 (12.8 for Conv and Table 4 on Phantom) |
+| GPU | NVIDIA A100 PCIe with 80 GB, CUDA 12.2 (12.8 for MatVec and Table 4 on Phantom) |
 
 Three of the 40 ranks of our PIM system have faulty DPUs, so our runs set `HEPIM_BAD_RANKS=0,37,39`. A budget of 2048 DPUs needs at least 32 working ranks.
 

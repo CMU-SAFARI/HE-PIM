@@ -57,7 +57,7 @@ def gpu_values():
 def gpu_figure():
     """element-wise batches of 1024 ciphertexts and the 32x32 workloads"""
     vals = gpu_values()
-    ops = [("cadd_x", "CAdd"), ("scalarmul_x", "ScalarMul"), ("conv32", "Conv"), ("bconv", "BasisExt"), ("evalmod", "PolyEval")]
+    ops = [("cadd_x", "CAdd"), ("scalarmul_x", "ScalarMul"), ("conv32", "MatVec"), ("bconv", "BasisExt"), ("evalmod", "PolyEval")]
     fams = [("phantom", H.PHANTOM, "Phantom (A100)"), ("cheddar", H.CHEDDAR_A100, "Cheddar (A100)"), ("pim2048", H.BUD["2048"], "PIM-2048")]
     fig = plt.figure(figsize=HALF)
     ax = fig.add_axes([0.135, AX_Y0, 0.855, AX_H])

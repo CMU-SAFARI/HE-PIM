@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the GPU baselines. The paper uses CUDA 12.2 (12.8 for Conv and Table 4 on Phantom) and an NVIDIA A100 (80 GB).
+# Build the GPU baselines. The paper uses CUDA 12.2 (12.8 for MatVec and Table 4 on Phantom) and an NVIDIA A100 (80 GB).
 #   NEXUS_DIR    a checkout of https://github.com/zju-abclab/NEXUS at commit e15058c7f8 (ships the PhantomFHE copy we measure, GPL-3.0)
 #   CHEDDAR_DIR  a checkout of https://github.com/scale-snu/cheddar-fhe at commit 8df8b26ce5 (MIT)
 #   TOMMATH_DIR  install prefix of libtommath built with -fPIC, needed by Cheddar

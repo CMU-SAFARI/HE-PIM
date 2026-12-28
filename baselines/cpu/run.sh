@@ -45,10 +45,10 @@ lola() { for r in 1 2 3; do one "$BIN/cpu_lola" 1 > "$OUT/lola_r$r.csv"; done; }
 lola_hoist() {  # LoLA with hoisted linear layers, the algorithm of the PIM backend
     for r in 1 2 3; do one "$BIN/cpu_lola" 1 hoist > "$OUT/lola_hoist_r$r.csv"; done
 }
-conv() {        # validation of the composed Conv at larger images (about 120 GB and 245 GB of memory)
+conv() {        # validation of the composed MatVec at larger inputs (about 120 GB and 245 GB of memory)
     for I in 64 128; do for r in 1 2 3; do one "$BIN/cpu_paper" convimg 30 $I > "$OUT/conv_validation/convimg_30_${I}_r$r.csv"; done; done
 }
-conv_hoist() {  # Conv with hoisted rotations, the algorithm of the PIM backend (same memory as conv)
+conv_hoist() {  # MatVec with hoisted rotations, the algorithm of the PIM backend (same memory as conv)
     for L in 25 26 27 28 29 30; do ONLY=conv32_hoist one "$BIN/cpu_paper" kernels $L > "$OUT/conv32_hoist_$L.csv"; done
     for I in 64 128; do for r in 1 2 3; do one "$BIN/cpu_paper" convimg 30 $I hoist > "$OUT/conv_validation/convimg_30_${I}_hoist_r$r.csv"; done; done
 }

@@ -1,4 +1,4 @@
-# Figure 7: latency in seconds. (a) N = 2^16, 25 limbs. (b) conv64: Conv on a 64x64 input at 30 limbs, estimated (see README.md)
+# Figure 7: latency in seconds. (a) N = 2^16, 25 limbs. (b) conv64: MatVec on a 64x64 input at 30 limbs, estimated (see README.md)
 design,kind,hmult,conv32,basisext,polyeval,conv64
 PIM,measured,2.13898,75.9992,0.431766,6.92938,317.8
 Net,modeled,1.81635,65.04,0.405925,5.89491,271.973

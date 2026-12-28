@@ -15,7 +15,7 @@ Lines that start with `#` name the columns. Every latency is in milliseconds unl
 | `ktime`, `launch0` | `seal_paper tables` | time and launches per kernel, and the time to launch an empty kernel |
 | `step`, `stepcold` | `seal_layout_study` | one step of an operation, after the warm-up and in the first run |
 | `row` | CPU and GPU baselines | workload, limbs, threads or GPU, latency, then throughput or decryption error (0 if the operation has no check) |
-| `step`, `check` | `cpu_paper`, after `conv32_hoist` | part of Conv, limbs, latency, and the largest absolute error of the decrypted output |
+| `step`, `check` | `cpu_paper`, after `conv32_hoist` | part of MatVec, limbs, latency, and the largest absolute error of the decrypted output |
 | `tab2` | CPU and GPU baselines | operation, limbs, threads or GPU, median, minimum, maximum, runs |
 
 The rows of `seal_timing` include the copy of an operand in host memory when the operation works in place. Their fifth column is the number of data limbs in our measurements, and the number of DPUs in the current program.
@@ -31,18 +31,18 @@ The last column of a check is `PASS` when the output matches SEAL. `pim/figure5_
 
 ## Other PIM results
 
-- **`pim/figure5_scaling/convimg_30_64.csv` and `convimg_30_64_r2.csv`** are two runs of Conv on a 64 x 64 input, which take 417 s and 395 s. The paper compares the estimated latency with both.
+- **`pim/figure5_scaling/convimg_30_64.csv` and `convimg_30_64_r2.csv`** are two runs of MatVec on a 64 x 64 input, which take 417 s and 395 s. The paper compares the estimated latency with both.
 - **`pim/figure6_lenet` and `pim/bootstrapping`** come from the programs in `bootstrapping/`. In the bootstrapping results, `pim` rows are latencies in seconds.
 - **`pim/modmul_width`** has the DPU cycles of one modular multiplication with 32-bit and 64-bit moduli.
 - **`pim/table4`** converts between two bases that share 23 primes in the `bconv_KL` rows. The current program uses distinct primes. On the PIM system, a conversion between distinct primes takes 630 to 660 ms, compared to 650 ms in these files.
 - **BConv in `pim/figure4_layout`** is faster than in `pim/table4`, because the layout study writes the partial sums from the DPUs directly to their final position in host memory, and the backend copies them on the host.
 
-## Conv and the networks on the CPU
+## MatVec and the networks on the CPU
 
-`cpu/conv_validation` has Conv on 64 x 64 and 128 x 128 inputs, which validates the estimated CPU latency. `cpu/bootstrapping.txt` is the output of three bootstrappings of NEXUS on one core.
+`cpu/conv_validation` has MatVec on 64 x 64 and 128 x 128 inputs, which validates the estimated CPU latency. `cpu/bootstrapping.txt` is the output of three bootstrappings of NEXUS on one core.
 
 
-`conv32_hoist` performs the hoisted Conv of the PIM backend on one CPU core (`baselines/cpu/hoisted_conv.h`). The CPU results of the paper use it. `conv32` performs a complete key switching for every rotation, because SEAL has no hoisted rotation. The paper does not use it. The rows `lola_hoist` and `lenet_hoist` are the two networks with hoisted linear layers. Their other operations are those of `lola` and `lenet`, and the paper reports the hoisted networks.
+`conv32_hoist` performs the hoisted MatVec of the PIM backend on one CPU core (`baselines/cpu/hoisted_conv.h`). The CPU results of the paper use it. `conv32` performs a complete key switching for every rotation, because SEAL has no hoisted rotation. The paper does not use it. The rows `lola_hoist` and `lenet_hoist` are the two networks with hoisted linear layers. Their other operations are those of `lola` and `lenet`, and the paper reports the hoisted networks.
 
 ## Element-wise operations on the CPU
 
@@ -50,9 +50,9 @@ The paper reports the arithmetic operations on the CPU from the `tab2` rows of `
 
 `cpu/counters` has two files each for HAdd and CMul, `.0` and `.1`, because the hardware cannot count all events at once. Each file covers 101 runs. The files of the other operations cover three runs.
 
-## Conv on the GPU
+## MatVec on the GPU
 
-`gpu/conv32_hoist.csv` holds Conv on Phantom and Cheddar, measured on an A100 PCIe (80 GB) with CUDA 12.8. Each row is the median of 20 runs, and the first column names the library. The paper reports the median of the three `conv32_hoist` rows of `phantom_nexus` and of `cheddar`.
+`gpu/conv32_hoist.csv` holds MatVec on Phantom and Cheddar, measured on an A100 PCIe (80 GB) with CUDA 12.8. Each row is the median of 20 runs, and the first column names the library. The paper reports the median of the three `conv32_hoist` rows of `phantom_nexus` and of `cheddar`.
 
 - **`conv32_hoist`** shares one ModUp across the baby-step rotations, as the PIM backend does. Phantom has no function for this, so `gpu_phantom.cu` builds it from the key-switching functions of the library. Cheddar uses its own `HoistHandler`.
 - **`conv32`** performs a complete key switching for every rotation. The paper does not use it.
@@ -80,6 +80,6 @@ The GPU latencies of CAdd and ScalarMul in Figure 6(a) are modeled. DRAM bandwid
 | `Clock` | The 1.41 GHz clock of the A100 |
 | `2x` | Twice the DPUs |
 
-`conv64` is Conv on a 64 x 64 input at 30 limbs. Its `PIM` value scales the latency measured on the `section6` backend (416.7 s) by the speedup of the `main` backend on the 32 x 32 input, and it excludes the time to load and start kernels. The designs keep their speedup on the 32 x 32 input. The GPU values scale the 32 x 32 latencies by the CPU ratio, and Phantom also streams 41 GB of keys over PCIe 4.0 at 25 GB/s.
+`conv64` is MatVec on a 64 x 64 input at 30 limbs. Its `PIM` value scales the latency measured on the `section6` backend (416.7 s) by the speedup of the `main` backend on the 32 x 32 input, and it excludes the time to load and start kernels. The designs keep their speedup on the 32 x 32 input. The GPU values scale the 32 x 32 latencies by the CPU ratio, and Phantom also streams 41 GB of keys over PCIe 4.0 at 25 GB/s.
 
 `future/h100_estimate.csv` estimates Cheddar on the NVIDIA H100 from the Nsight Compute profiles in `gpu/ncu`. `analysis/h100_estimate.py` writes it.

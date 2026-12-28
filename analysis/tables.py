@@ -97,7 +97,7 @@ def table5():
     ph["conv32"], ch["conv32"] = data.gpu_conv("phantom_nexus"), data.gpu_conv("cheddar")
     body = [[n, ms(pim[w]["total"])] + split(pim[w]) + [ms(seal[w]), ms(ph[w], 2), ms(ch[w], 2)]
             for n, w in (("BasisExt", "bconv"), ("Relinearization", "prim_relin"), ("HRot", "prim_rotate"),
-                         ("HMult", "prim_hmult"), ("Conv 32x32", "conv32"), ("PolyEval", "evalmod"))]
+                         ("HMult", "prim_hmult"), ("MatVec 32x32", "conv32"), ("PolyEval", "evalmod"))]
     show("Table 5: algorithmic subroutines at N = 2^16 and 25 limbs (ms)",
          ["Operation", "PIM", "DPU", "CPU-DPU", "CPU rearr.", "CPU", "Phantom", "Cheddar"], body)
 

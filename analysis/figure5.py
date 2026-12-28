@@ -1,4 +1,4 @@
-"""Figure 5: BasisExt, Conv, and PolyEval. (a) Limb sweep with one ciphertext, stacked breakdown. (b) Image-size sweep
+"""Figure 5: BasisExt, MatVec, and PolyEval. (a) Limb sweep with one ciphertext, stacked breakdown. (b) Input-size sweep
 at 30 limbs, totals on a log axis. Usage: python3 analysis/figure5.py"""
 import math
 
@@ -18,7 +18,7 @@ BUD, CPU, XFER, HOST, EDGE = H.BUD, H.CPU_F, H.XFER_C, H.HOST_C, H.EDGE
 sweep, table5 = data.limb_sweep(), data.table5_pim()
 images = data.image_sweep(sweep)
 imgs = list(images["cpu"])
-WORKLOADS = [("bconv", "BasisExt"), ("conv32", "Conv"), ("evalmod", "PolyEval")]
+WORKLOADS = [("bconv", "BasisExt"), ("conv32", "MatVec"), ("evalmod", "PolyEval")]
 
 
 def point(limbs, budget, w):
@@ -98,5 +98,5 @@ for c, (w, title) in enumerate(WORKLOADS):
 
 mid = (L + Rm) / 2
 fig.text(mid, rows[0][0] - 0.072, "(a) Limb count, one ciphertext", ha="center", va="top", fontsize=8.5)
-fig.text(mid, rows[1][0] - 0.112, "(b) Image size in pixels per side (ciphertexts), 30 limbs", ha="center", va="top", fontsize=8.5)
+fig.text(mid, rows[1][0] - 0.112, "(b) Input size per side (ciphertexts), 30 limbs", ha="center", va="top", fontsize=8.5)
 fig.savefig(H.output("figure5.pdf"), bbox_inches="tight", pad_inches=0.02)

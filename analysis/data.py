@@ -72,7 +72,7 @@ def limb_sweep():
 
 # CPU and GPU
 def cpu(limbs):
-    """workload -> ms on one EPYC 7742 core. conv32 is the Conv with hoisting, and conv32_steps holds its parts."""
+    """workload -> ms on one EPYC 7742 core. conv32 is MatVec with hoisting, and conv32_steps holds its parts."""
     out = {r[1]: float(r[4]) for r in rows(path("cpu", f"kernels_{limbs}.csv"), "row")}
     hoisted = path("cpu", f"conv32_hoist_{limbs}.csv")
     out["conv32"] = float(rows(hoisted, "row")[0][4])
@@ -95,13 +95,13 @@ def gpu(name):
 
 
 def gpu_conv(library):
-    """median latency (ms) of the 32x32 Conv with hoisting. library: phantom_nexus or cheddar"""
+    """median latency (ms) of the 32x32 MatVec with hoisting. library: phantom_nexus or cheddar"""
     with open(path("gpu", "conv32_hoist.csv")) as f:
         runs = [line.strip().split(",") for line in f if not line.startswith("#")]
     return statistics.median(float(r[5]) for r in runs if r[0] == library and r[2] == "conv32_hoist")
 
 
-# Conv at image sizes beyond 32x32
+# MatVec at input sizes beyond 32x32
 def bsgs(t):
     t1 = math.ceil(math.sqrt(t))
     return t1, math.ceil(t / t1)
@@ -116,8 +116,8 @@ def ciphertexts(img):
 
 
 class ConvModel:
-    """Conv latency composed from the measured rotations, inner sums, and key transfers, and scaled so that
-    it matches the measured 32x32 Conv. The CPU model scales each measured part of the hoisted Conv."""
+    """MatVec latency composed from the measured rotations, inner sums, and key transfers, and scaled so that
+    it matches the measured 32x32 MatVec. The CPU model scales each measured part of the hoisted MatVec."""
 
     def __init__(self, d, limbs, on_cpu):
         self.conv32 = d["conv32"] if on_cpu else d["conv32"]["total"]

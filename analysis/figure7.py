@@ -11,7 +11,7 @@ import style as H
 
 with open(data.path("future", "designs.csv")) as f:
     DESIGNS = {r["design"]: r for r in csv.DictReader(line for line in f if not line.startswith("#"))}
-PANELS = [("hmult", "HMult"), ("conv32", "Conv 32\u00d732"), ("basisext", "BasisExt"), ("polyeval", "PolyEval"), ("conv64", "Conv 64\u00d764")]
+PANELS = [("hmult", "HMult"), ("conv32", "MatVec 32\u00d732"), ("basisext", "BasisExt"), ("polyeval", "PolyEval"), ("conv64", "MatVec 64\u00d764")]
 
 
 def main():

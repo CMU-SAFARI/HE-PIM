@@ -1,5 +1,5 @@
 """Figure 4: the layout study. (a) Every operation in 19 layouts. (b) HMult, HRot, and BasisExt per DPU budget with the
-best layout of each family and with the optimal schedule. (c) Conv against k. (d) NTT throughput against batch latency.
+best layout of each family and with the optimal schedule. (c) MatVec against k. (d) NTT throughput against batch latency.
 
 Also writes the numbers behind the figure to figures/figure4_data:
   prims.csv        every operation in every layout (total, DPU, CPU-DPU transfer, host)
@@ -575,7 +575,7 @@ fig.legend(handles=[H.patch(c, l, h) for _, c, h, l in STK] + [Line2D([], [], ma
            frameon=False, ncol=5, loc="lower left", bbox_to_anchor=(0.012, 0.462), fontsize=7.5, handlelength=0.95, handleheight=0.95,
            handletextpad=0.35, columnspacing=1.0, borderpad=0, borderaxespad=0)
 
-# (c), (d): Conv against k at 7 limbs (median of three runs) and NTT scaling
+# (c), (d): MatVec against k at 7 limbs (median of three runs) and NTT scaling
 c = fig.add_subplot(gc[0, 0])
 by_k = {}
 for r in range(1, 4):
@@ -596,7 +596,7 @@ c.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(3))
 H.grid(c)
 
 c.set_ylabel("Latency (s)", labelpad=1)
-c.set_title("Conv, 7 limbs", pad=2.5)
+c.set_title("MatVec, 7 limbs", pad=2.5)
 d = fig.add_subplot(gc[0, 1])
 NCOL = {4096: "#C55A11", 65536: "#2E75B6"}
 NFILL = {4096: H.PEACH, 65536: H.BLUE}

@@ -4,7 +4,7 @@ HE-PIM is an implementation of the CKKS homomorphic encryption (HE) scheme on th
 The UPMEM PIM architecture combines traditional DRAM memory arrays with general-purpose in-order cores, called DRAM Processing Units (DPUs), integrated in the same chip.
 
 HE-PIM extends Microsoft SEAL 4.1.2 with an `upmem` backend, which executes the arithmetic operations and the algorithmic subroutines of CKKS on the DPUs.
-We use HE-PIM to characterize homomorphic operations, convolution, polynomial evaluation, bootstrapping, and end-to-end neural networks on a UPMEM system with 2560 DPUs.
+We use HE-PIM to characterize homomorphic operations, matrix-vector multiplication, polynomial evaluation, bootstrapping, and end-to-end neural networks on a UPMEM system with 2560 DPUs.
 This repository also contains the baseline CPU and GPU implementations, our raw measurements, and the scripts that generate the tables and figures of the paper.
 
 All arithmetic operations and algorithmic subroutines produce the same bits as SEAL on the CPU. Hoisted and deferred key switching change the noise, and their tests compare decrypted values.
