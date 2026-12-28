@@ -1,15 +1,17 @@
 /* LoLA-x^2 (MNIST) end to end with Microsoft SEAL on one CPU core: the CPU
    baseline of run_lola.cpp. Same parameters (N = 2^16, chain {60, 59 x 5, 60}),
-   synthetic weights, topology and BSGS schedule; SEAL's rotate_vector,
-   multiply_plain and add_many. With `hoist`, the linear layers use the algorithm
-   of the PIM backend instead (hoisted_conv.h). The decrypted output is checked
-   against the same network evaluated on cleartext vectors in double precision.
+   and the same network, packing, and rotations (benchmarks/lola_network.h). By
+   default it uses SEAL's rotate_vector, multiply_plain and add_many. With `hoist`,
+   the linear layers use the algorithm of the PIM backend instead (hoisted_conv.h).
+   The check compares the ten decrypted outputs with the network computed on the
+   cleartext image.
 
    Usage: cpu_lola [reps] [hoist]      CSV on stdout, where <net> is lola or lola_hoist:
      row,<net>,<layer>,cpu_ms             per layer and total
      check,<net>,<rel_err>,<PASS|FAIL>    against the cleartext network */
 #include "seal/seal.h"
 #include "hoisted_conv.h"
+#include "../../benchmarks/lola_network.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -33,7 +35,7 @@ struct Env
     unique_ptr<SEALContext> ctx;
     unique_ptr<KeyGenerator> kg;
     RelinKeys rk;
-    GaloisKeys gk;
+    GaloisKeys gk, gk_sum; /* keys of the linear layers and of the rotate-and-add steps */
     unique_ptr<Evaluator> ev;
     unique_ptr<CKKSEncoder> enc;
     unique_ptr<Decryptor> dec;
@@ -42,83 +44,74 @@ struct Env
     bool hoist = false; /* gk then holds the keys that hoisted::permute_keys permutes */
 };
 
-static void bsgs_dims(int T, int &t1, int &t2)
-{
-    t1 = (int)ceil(sqrt((double)T));
-    t2 = (T + t1 - 1) / t1;
-}
+/* diagonals[map][giant step][baby step], encoded at the level of `at`. An empty plaintext is a zero diagonal. */
+using Diagonals = vector<vector<vector<Plaintext>>>;
 
-/* identical to run_lola.cpp */
-static vector<double> weight(size_t slots, int T, int i, int m, int seed, double gain)
+static Diagonals encode(Env &E, const lola::Layer &l, const Ciphertext &at, int first_map, int maps)
 {
-    vector<double> w(slots);
-    for (size_t s = 0; s < slots; s++)
-        w[s] = gain / T * (0.5 + (double)((s * 7 + i * 13 + m * 29 + seed * 31) % 17) / 17.0);
-    return w;
-}
-
-static vector<vector<Plaintext>> make_diags(Env &E, const Ciphertext &at, int T, int maps, int seed, double gain)
-{
-    int t1, t2;
-    bsgs_dims(T, t1, t2);
-    vector<vector<Plaintext>> d(maps);
+    Diagonals d(maps, vector<vector<Plaintext>>(l.giant.size(), vector<Plaintext>(l.baby.size())));
     for (int m = 0; m < maps; m++)
-        for (int i = 0; i < t1; i++)
-        {
-            Plaintext p;
-            E.enc->encode(weight(E.enc->slot_count(), T, i, m, seed, gain), at.parms_id(), E.scale, p);
-            d[m].push_back(p);
-        }
+        for (size_t j = 0; j < l.giant.size(); j++)
+            for (size_t i = 0; i < l.baby.size(); i++)
+                if (l.nonzero(l.giant[j] + l.baby[i]))
+                    E.enc->encode(
+                        lola::diagonal(l, first_map + m, l.giant[j], l.baby[i], E.enc->slot_count()), at.parms_id(),
+                        E.scale, d[m][j][i]);
     return d;
 }
 
-static void bsgs(Env &E, const Ciphertext &x, int T, const vector<vector<Plaintext>> &diags, vector<Ciphertext> &outs)
+/* linear layer on x without its rescale, one output per map (the baby-step rotations are shared) */
+static void linear(Env &E, const lola::Layer &l, const Ciphertext &x, const Diagonals &diags, vector<Ciphertext> &outs)
 {
-    int t1, t2;
-    bsgs_dims(T, t1, t2);
-    const int maps = (int)diags.size();
     if (E.hoist)
     {
-        vector<int> baby, giant;
-        for (int i = 0; i < t1; i++)
-            baby.push_back(i);
-        for (int j = 0; j < t2; j++)
-            giant.push_back(j * t1);
-        vector<hoisted::Diagonals> d(maps, hoisted::Diagonals(t2));
-        for (int m = 0; m < maps; m++)
-            for (int k = 0; k < T; k++)
-                d[m][k / t1].push_back(&diags[m][k % t1]);
-        hoisted::Conv(*E.ctx, x, E.gk)(baby, giant, d, outs);
+        vector<hoisted::Diagonals> d(diags.size(), hoisted::Diagonals(l.giant.size()));
+        for (size_t m = 0; m < diags.size(); m++)
+            for (size_t j = 0; j < l.giant.size(); j++)
+                for (const Plaintext &p : diags[m][j])
+                    d[m][j].push_back(p.coeff_count() ? &p : nullptr);
+        hoisted::Conv(*E.ctx, x, E.gk)(l.baby, l.giant, d, outs);
         return;
     }
-    vector<Ciphertext> baby(t1);
-    baby[0] = x;
-    for (int i = 1; i < t1; i++)
+    vector<Ciphertext> baby;
+    for (int step : l.baby)
     {
-        baby[i] = x;
-        E.ev->rotate_vector_inplace(baby[i], i, E.gk);
+        baby.push_back(x);
+        if (step)
+            E.ev->rotate_vector_inplace(baby.back(), step, E.gk);
     }
-    outs.assign(maps, Ciphertext());
-    for (int m = 0; m < maps; m++)
+    outs.assign(diags.size(), Ciphertext());
+    for (size_t m = 0; m < diags.size(); m++)
     {
-        const vector<Plaintext> &pd = diags[m];
         vector<Ciphertext> giants;
-        for (int j = 0; j < t2; j++)
+        for (size_t j = 0; j < l.giant.size(); j++)
         {
             vector<Ciphertext> terms;
-            for (int i = 0; i < t1 && j * t1 + i < T; i++)
+            for (size_t i = 0; i < l.baby.size(); i++)
             {
-                Ciphertext y = baby[i];
-                E.ev->multiply_plain_inplace(y, pd[i % pd.size()]);
-                terms.push_back(std::move(y));
+                if (!diags[m][j][i].coeff_count())
+                    continue;
+                terms.push_back(baby[i]);
+                E.ev->multiply_plain_inplace(terms.back(), diags[m][j][i]);
             }
             Ciphertext inner;
             E.ev->add_many(terms, inner);
-            if (j > 0)
-                E.ev->rotate_vector_inplace(inner, j * t1, E.gk);
+            if (l.giant[j])
+                E.ev->rotate_vector_inplace(inner, l.giant[j], E.gk);
             giants.push_back(std::move(inner));
         }
         E.ev->add_many(giants, outs[m]);
+    }
+}
+
+/* the rotate-and-add steps of a dense layer */
+static void sum_blocks(Env &E, const lola::Layer &l, Ciphertext &c)
+{
+    for (int step : l.sum)
+    {
+        Ciphertext r = c;
+        E.ev->rotate_vector_inplace(r, step, E.gk_sum);
+        E.ev->add_inplace(c, r);
     }
 }
 
@@ -134,74 +127,42 @@ struct Layers
     double t[5] = { 0, 0, 0, 0, 0 };
 };
 
-static Ciphertext lola(
-    Env &E, Layers &L, const vector<vector<Plaintext>> &d1, const vector<vector<Plaintext>> &d2,
-    const vector<vector<Plaintext>> &d3)
+static Ciphertext network(Env &E, Layers &L, const Diagonals &d1, const vector<Diagonals> &d2, const Diagonals &d3)
 {
+    static const lola::Layer conv = lola::conv(), dense1 = lola::dense1(), dense2 = lola::dense2();
     double t = now_ms();
-    vector<Ciphertext> maps;
-    bsgs(E, E.x, 896, d1, maps);
+    auto lap = [&](int layer) {
+        const double n = now_ms();
+        L.t[layer] += n - t;
+        t = n;
+    };
+    vector<Ciphertext> maps, part;
+    linear(E, conv, E.x, d1, maps);
     for (auto &m : maps)
         E.ev->rescale_to_next_inplace(m);
-    L.t[0] += now_ms() - t;
-    t = now_ms();
+    lap(0);
     for (auto &m : maps)
         square(E, m);
-    L.t[1] += now_ms() - t;
-    t = now_ms();
+    lap(1);
     Ciphertext h;
     for (size_t c = 0; c < maps.size(); c++)
     {
-        vector<Ciphertext> part;
-        bsgs(E, maps[c], 205, vector<vector<Plaintext>>{ d2[c] }, part);
+        linear(E, dense1, maps[c], d2[c], part);
         if (c == 0)
             h = part[0];
         else
             E.ev->add_inplace(h, part[0]);
     }
     E.ev->rescale_to_next_inplace(h);
-    L.t[2] += now_ms() - t;
-    t = now_ms();
+    sum_blocks(E, dense1, h);
+    lap(2);
     square(E, h);
-    L.t[3] += now_ms() - t;
-    t = now_ms();
-    vector<Ciphertext> o;
-    bsgs(E, h, 128, d3, o);
-    E.ev->rescale_to_next_inplace(o[0]);
-    L.t[4] += now_ms() - t;
-    return o[0];
-}
-
-/* the same network on cleartext slot vectors (rotation = cyclic left shift) */
-static vector<double> rot(const vector<double> &v, int k)
-{
-    const size_t n = v.size();
-    vector<double> r(n);
-    for (size_t i = 0; i < n; i++)
-        r[i] = v[(i + k) % n];
-    return r;
-}
-
-static vector<double> clear_bsgs(const vector<double> &x, int T, int m, int seed, double gain)
-{
-    int t1, t2;
-    bsgs_dims(T, t1, t2);
-    const size_t n = x.size();
-    vector<double> out(n, 0.0);
-    for (int j = 0; j < t2; j++)
-    {
-        vector<double> inner(n, 0.0);
-        for (int i = 0; i < t1 && j * t1 + i < T; i++)
-        {
-            vector<double> b = rot(x, i), w = weight(n, T, i, m, seed, gain);
-            for (size_t s = 0; s < n; s++)
-                inner[s] += b[s] * w[s];
-        }
-        inner = rot(inner, j * t1);
-        for (size_t s = 0; s < n; s++)
-            out[s] += inner[s];
-    }
-    return out;
+    lap(3);
+    linear(E, dense2, h, d3, part);
+    E.ev->rescale_to_next_inplace(part[0]);
+    sum_blocks(E, dense2, part[0]);
+    lap(4);
+    return part[0];
 }
 
 int main(int argc, char **argv)
@@ -223,19 +184,15 @@ int main(int argc, char **argv)
     PublicKey pk;
     E.kg->create_public_key(pk);
     E.kg->create_relin_keys(E.rk);
-    vector<int> steps;
-    for (int T : { 896, 205, 128 })
-    {
-        int t1, t2;
-        bsgs_dims(T, t1, t2);
-        for (int i = 1; i < t1; i++)
-            steps.push_back(i);
-        for (int j = 1; j < t2; j++)
-            steps.push_back(j * t1);
-    }
-    sort(steps.begin(), steps.end());
-    steps.erase(unique(steps.begin(), steps.end()), steps.end());
-    E.kg->create_galois_keys(steps, E.gk);
+    auto keys = [&](bool sums, GaloisKeys &gk) {
+        vector<int> steps = lola::steps(sums);
+        sort(steps.begin(), steps.end());
+        steps.erase(unique(steps.begin(), steps.end()), steps.end());
+        E.kg->create_galois_keys(steps, gk);
+        return steps;
+    };
+    const vector<int> steps = keys(false, E.gk);
+    keys(true, E.gk_sum);
     if (E.hoist)
         hoisted::permute_keys(*E.ctx, E.gk, steps);
     E.dec.reset(new Decryptor(*E.ctx, E.kg->secret_key()));
@@ -243,11 +200,8 @@ int main(int argc, char **argv)
     E.enc.reset(new CKKSEncoder(*E.ctx));
 
     Encryptor enc(*E.ctx, pk);
-    vector<double> img(E.enc->slot_count(), 0.0);
-    for (size_t i = 0; i < 32 * 32; i++)
-        img[i] = 0.5 * (double)((i * 37) % 255) / 255.0;
     Plaintext p;
-    E.enc->encode(img, E.scale, p);
+    E.enc->encode(lola::input(E.enc->slot_count()), E.scale, p);
     enc.encrypt(p, E.x);
 
     auto level_after = [&](int rescales) {
@@ -256,17 +210,18 @@ int main(int argc, char **argv)
             E.ev->mod_switch_to_next_inplace(c);
         return c;
     };
-    auto d1 = make_diags(E, level_after(0), 896, 5, 1, 1.0);
-    vector<vector<Plaintext>> d2;
-    for (int c = 0; c < 5; c++)
-        d2.push_back(make_diags(E, level_after(2), 205, 1, 10 + c, 1.0)[0]);
-    auto d3 = make_diags(E, level_after(4), 128, 1, 20, 1.0);
+    const Diagonals d1 = encode(E, lola::conv(), level_after(0), 0, lola::MAPS);
+    vector<Diagonals> d2;
+    for (int m = 0; m < lola::MAPS; m++)
+        d2.push_back(encode(E, lola::dense1(), level_after(2), m, 1));
+    const Diagonals d3 = encode(E, lola::dense2(), level_after(4), 0, 1);
 
     printf("#row,net,layer,cpu_ms\n");
     Layers L;
-    Ciphertext out;
+    Ciphertext out = network(E, L, d1, d2, d3); /* warm-up */
+    L = Layers();
     for (int r = 0; r < reps; r++)
-        out = lola(E, L, d1, d2, d3);
+        out = network(E, L, d1, d2, d3);
     const char *names[5] = { "conv5x5_5maps", "square_5", "dense_845_100", "square_1", "dense_100_10" };
     double tot = 0;
     for (int i = 0; i < 5; i++)
@@ -276,31 +231,17 @@ int main(int argc, char **argv)
     }
     printf("row,%s,total,%.1f\n", net, tot);
 
-    /* cleartext reference */
-    vector<double> h(img.size(), 0.0);
-    for (int c = 0; c < 5; c++)
+    const vector<double> ref = lola::evaluate();
+    E.dec->decrypt(out, p);
+    vector<double> v;
+    E.enc->decode(p, v);
+    double err = 0, mag = 0;
+    for (size_t i = 0; i < ref.size(); i++)
     {
-        vector<double> m = clear_bsgs(img, 896, c, 1, 1.0);
-        for (double &v : m)
-            v = v * v;
-        vector<double> part = clear_bsgs(m, 205, 0, 10 + c, 1.0);
-        for (size_t s = 0; s < h.size(); s++)
-            h[s] += part[s];
-    }
-    for (double &v : h)
-        v = v * v;
-    vector<double> ref = clear_bsgs(h, 128, 0, 20, 1.0);
-
-    Plaintext a;
-    E.dec->decrypt(out, a);
-    vector<double> va;
-    E.enc->decode(a, va);
-    double err = 0, mag = 1e-30;
-    for (size_t i = 0; i < va.size(); i++)
-    {
-        err = max(err, fabs(va[i] - ref[i]));
+        err = max(err, fabs(v[i] - ref[i]));
         mag = max(mag, fabs(ref[i]));
     }
-    printf("check,%s,%.3e,%s,mag=%.3e\n", net, err / mag, err / mag < 1e-3 ? "PASS" : "FAIL", mag);
-    return 0;
+    const bool pass = err / mag < 1e-6;
+    printf("check,%s,%.3e,%s,mag=%.3e\n", net, err / mag, pass ? "PASS" : "FAIL", mag);
+    return pass ? 0 : 1;
 }

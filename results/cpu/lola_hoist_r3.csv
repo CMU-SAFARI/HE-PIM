@@ -1,8 +1,8 @@
 #row,net,layer,cpu_ms
-row,lola_hoist,conv5x5_5maps,11793.4
-row,lola_hoist,square_5,352.2
-row,lola_hoist,dense_845_100,3508.4
-row,lola_hoist,square_1,34.6
-row,lola_hoist,dense_100_10,262.4
-row,lola_hoist,total,15950.9
-check,lola_hoist,5.973e-12,PASS,mag=7.453e-02
+row,lola_hoist,conv5x5_5maps,782.2
+row,lola_hoist,square_5,328.1
+row,lola_hoist,dense_845_100,2722.6
+row,lola_hoist,square_1,33.4
+row,lola_hoist,dense_100_10,98.7
+row,lola_hoist,total,3964.9
+check,lola_hoist,2.846e-11,PASS,mag=1.167e+00
