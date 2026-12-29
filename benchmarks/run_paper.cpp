@@ -470,6 +470,9 @@ int main(int argc, char **argv)
             bconv_sub(E, true, y);
             double tb = timed([&] { bconv_sub(E, true, y); });
             row("bconv", "warm", tb, true, y == rb);
+            /* PolyEval on a fresh DPU set, so that the keys of the Conv above do not crowd
+               the relinearization key out of MRAM */
+            lc::release();
             Ciphertext eo;
             evalmod(E, true, eo); /* warm-up: makes the relinearization key resident */
             double te = timed([&] { evalmod(E, true, eo); });

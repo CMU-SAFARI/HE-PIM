@@ -67,7 +67,22 @@ def limb_sweep():
         l = int(os.path.basename(p).split("_")[1])
         for budget, d in kernels(p).items():
             out[l][budget].update(d)
+    # PolyEval on a fresh DPU set, see results/README.md
+    for l in LIMBS:
+        for budget in BUDGETS:
+            runs = polyeval_runs(l, budget)
+            if runs:
+                out[l][budget]["evalmod"] = median_run(runs)
     return out
+
+
+def polyeval_runs(limbs, budget):
+    """the PolyEval runs of one configuration of Figure 5, in ms"""
+    p = path("pim", "figure5_scaling", "polyeval", f"polyeval_{limbs}.csv")
+    if not os.path.exists(p):
+        return []
+    return [dict(total=float(r[7]), xfer=float(r[8]), dpu=float(r[9]), host=float(r[10]), ok=r[11], dpus=int(r[4]), k=int(r[5]))
+            for r in rows(p, "row") if int(r[3]) == budget]
 
 
 # CPU and GPU

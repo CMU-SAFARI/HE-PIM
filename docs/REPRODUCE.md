@@ -1,6 +1,6 @@
 # Reproducing the paper
 
-Every result has three steps. An experiment script measures it and writes to `out/`, our raw measurements are in `results/`, and a script in `analysis/` turns the measurements into the table or figure. To analyze your own measurements, copy them over the files of the same name in a copy of `results/`, delete `pim/figure5_scaling/rerun` from the copy, and set `HEPIM_RESULTS=<copy>`.
+Every result has three steps. An experiment script measures it and writes to `out/`, our raw measurements are in `results/`, and a script in `analysis/` turns the measurements into the table or figure. To analyze your own measurements, copy them over the files of the same name in a copy of `results/`, delete `pim/figure5_scaling/rerun` and `pim/figure5_scaling/polyeval` from the copy, and set `HEPIM_RESULTS=<copy>`.
 
 The version in the table applies to the experiment script. Run the scripts in `baselines/` and `analysis/` from `main`.
 

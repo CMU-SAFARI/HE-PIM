@@ -27,10 +27,11 @@ The variant `cold` is the first run of a workload, which also loads kernels, tab
 The last column of a check is `PASS` when the output matches SEAL. `pim/figure5_scaling` contains 39 rows marked `FAIL`, and no result of the paper uses a wrong output.
 
 - **`prim_rescale` and `prim_hmult` (36 rows).** The operation is correct. The benchmark that wrote these files evaluated the check before the operation. The benchmark in this repository runs them in the right order, and the runs in `pim/table5` pass.
-- **`evalmod` at 27 limbs with 1024 DPUs, 28 limbs with 512 DPUs, and 30 limbs with 1024 DPUs (3 rows).** A key overlapped a scratch buffer in MRAM. We fixed the backend and repeated these three configurations. `pim/figure5_scaling/rerun` has the correct runs, which `analysis/data.py` uses.
+- **`evalmod` at 27 limbs with 1024 DPUs, 28 limbs with 512 DPUs, and 30 limbs with 1024 DPUs (3 rows).** A key overlapped a scratch buffer in MRAM. We fixed the backend and repeated these three configurations. `pim/figure5_scaling/rerun` has the correct runs. The paper uses the runs in `pim/figure5_scaling/polyeval` instead.
 
 ## Other PIM results
 
+- **`pim/figure5_scaling/polyeval`** has the PolyEval runs of Figure 5, each on a fresh DPU set. In the `evalmod` rows of `pim/figure5_scaling/kernels_*.csv` and `rerun`, PolyEval ran after MatVec, whose rotation keys fill the key region of MRAM, so most configurations transferred the relinearization key again for every multiplication. The paper does not use these rows.
 - **`pim/figure5_scaling/convimg_30_64.csv` and `convimg_30_64_r2.csv`** are two runs of MatVec on a 64 x 64 input, which take 417 s and 395 s. The paper compares the estimated latency with both.
 - **`pim/figure6_lenet` and `pim/bootstrapping`** come from the programs in `bootstrapping/`. In the bootstrapping results, `pim` rows are latencies in seconds.
 - **`pim/modmul_width`** has the DPU cycles of one modular multiplication with 32-bit and 64-bit moduli.
