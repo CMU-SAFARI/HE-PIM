@@ -147,6 +147,11 @@ CMake compiles every kernel with `-fno-jump-tables`, because a jump table makes 
 
 The version in `SEAL/` adds `HEPIM_COUNT_CYCLES=1`, which measures the kernel time on the DPUs, `HEPIM_COUNT_OPS=1` with `HEPIM_BIN_SUFFIX=_cnt`, which counts modular operations, and three suffixes that emulate faster hardware. `HEPIM_BIN_SUFFIX=_fast` replaces every modular multiplication with one instruction, `_fn` also removes the modular additions, and `_fnd` also removes the MRAM accesses. These three are for timing and compute wrong results.
 
+## Contributors
+
+- Harshita Gupta ([harshitaaaaaa](https://github.com/harshitaaaaaa))
+- Mayank Kabra ([mayank-kabra2001](https://github.com/mayank-kabra2001))
+
 ## Getting Help
 
 If you have any suggestions for improvement, find a bug, or have further questions, please post an issue at the [issue page](https://github.com/CMU-SAFARI/HE-PIM/issues).
